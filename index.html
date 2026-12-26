@@ -1453,6 +1453,7 @@ function shSix(games, X) {
 }
 // חמשת הטורים עם הסיכוי הכי גבוה לפגוע בכל 16. הם נבדלים זה מזה במשחקים הצמודים
 function shFive(games, X) {
+  if (X.P.filter(p => p.odds).length < games.length * .75) return null;     // בלי יחסים הטורים האלה חלשים, עדיף לא להציג
   let L = [{ v: 0, m: {} }];
   games.forEach((g, i) => { const p = X.P[i].comb; if (!p) return; const n = []; L.forEach(c => ['1', 'X', '2'].forEach(k => n.push({ v: c.v + Math.log(Math.max(p[k], .01)), m: { ...c.m, [i]: k } }))); L = n.sort((a, b) => b.v - a.v).slice(0, 5); });
   return L.length === 5 ? { cols: L.map(c => c.m), x: L.reduce((t, c) => t + Math.exp(c.v - L[0].v), 0) } : null;
@@ -1497,9 +1498,26 @@ function sheetTable(games, cols, res, edit, opt) {
 }
 const shOne = o => Object.fromEntries(Object.entries(o || {}).filter(e => e[1]).map(([i, v]) => [i, Array.isArray(v) ? v : [v]]));
 function sheetCols(X, six) { return [['me', SHEET.me], ['ai', SHEET.ai ? SHEET.ai.picks : {}], ['odds', X.odds], ['stats', X.stats], ['comb', X.comb]].map(([k, m]) => [k, SH_NAME[k], shOne(m)]).concat([['six', 'כפולים', six]]); }
+// אחרי שמשחק מתחיל האתרים מוחקים את היחסים. לוקחים את האחרונים שנשמרו בשרת לפני המשחק
+const OLD_ODDS = { key: '', list: null, busy: false };
+function shOldOdds() {
+  const G = APP.currentGames || [], miss = g => !g.hasOdds; if (!shStarted() || !G.some(miss)) return;
+  if (OLD_ODDS.key === shKey() && OLD_ODDS.list) {
+    G.filter(miss).forEach(g => {
+      const m = OLD_ODDS.list.find(x => x.home === g.home && x.away === g.away), o = m && m.last, p = o && oddsObjProbs(o); if (!p) return;
+      const r = k => Math.round(p[k] * 100), pick = shTop(p);
+      g.odds = { '1': o['1'], X: o.X, '2': o['2'] }; g.hasOdds = true; g.oldOdds = true; g.pick = pick; g.sys = { ...(g.sys || {}), market: p };
+      g.probs = { '1': r('1'), X: r('X'), '2': 100 - r('1') - r('X'), pick, confidence: r(pick) >= 55 ? 'גבוהה' : r(pick) >= 42 ? 'בינונית' : 'נמוכה', hasOdds: true }; g.confidence = g.probs.confidence;
+    });
+    return;
+  }
+  if (OLD_ODDS.busy || OLD_ODDS.key === shKey()) return;
+  OLD_ODDS.busy = true; OLD_ODDS.key = shKey(); OLD_ODDS.list = null;
+  fetch(CLOUDFLARE_WORKER_URL + '/?linemove=1&program=' + encodeURIComponent(shKey())).then(r => r.json()).then(d => { OLD_ODDS.list = d.games || []; OLD_ODDS.busy = false; renderFormGames(); }).catch(() => { OLD_ODDS.busy = false; OLD_ODDS.key = ''; });
+}
 function renderFormGames() {
   const el = document.getElementById('form-games-list'); if (!el) return;
-  shLoad();
+  shLoad(); shOldOdds();
   const games = APP.currentGames || [], X = shPicks(games), six = shSix(games, X), res = {};
   games.forEach((g, i) => { if (g.result) res[i] = g.result; });
   // אחרי שהמחזור התחיל מציגים את הטורים כפי שנשמרו, כי היחסים כבר נעלמו מהאתרים
