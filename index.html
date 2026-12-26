@@ -1481,7 +1481,7 @@ function sheetTable(games, cols, res, edit, opt) {
     if (got.length) sub = `<span class="hit">פגע ${hit}/${got.length}</span>`;
     else if (edit && k === 'me') { const df = Object.keys(m).filter(i => isDif('me', i, m[i][0])).length; const k9 = Object.keys(m).length; sub = `<span>${k9 === games.length && df ? `${df} נגד היחסים` : k9 + '/' + games.length}</span>`; }
     else if (edit && k === 'ai') sub = `<button id="ai-column-btn" onclick="shFillAI()">${SHEET.ai ? 'מלא שוב' : 'מלא'}</button>`;
-    if (k === 'six') { const c = shCount(m); sub = edit ? `<button onclick="shSixOpen()">${c.d === 1 ? 'כפול אחד' : c.d + ' כפולים'}, ${c.t === 1 ? 'משולש אחד' : c.t + ' משולשים'}</button>` : sub + `<span>${c.n} טורים</span>`; }
+    if (k === 'six') { const c = shCount(m); if (edit && got.length) name = `כפולים, פגע ${hit}/${got.length}`; sub = edit ? `<button onclick="shSixOpen()">${c.d === 1 ? 'כפול אחד' : c.d + ' כפולים'}, ${c.t === 1 ? 'משולש אחד' : c.t + ' משולשים'}</button>` : sub + `<span>${c.n} טורים</span>`; }
     return `<th class="c-${k}"><b>${n + 1}</b><div>${name}${sub}</div></th>`;
   }).join('');
   const rows = games.map((g, i) => {
@@ -1626,15 +1626,28 @@ async function shFillAI() {
 }
 
 // ----- שמירה: טופס אחד לכל מחזור, עם כל הטורים -----
-function saveSheet() {
-  if (shLate()) return;
-  const G = APP.currentGames; if (!G.length) return;
+// יחסים טריים מדויקים יותר, ולכן לפני שמירה מושכים אותם שוב
+async function saveSheet() {
+  if (shLate() || saveSheet.busy) return;
+  const b = document.getElementById('form-analyze-btn'), key = shKey();
+  saveSheet.busy = true; if (b) { b.textContent = 'מעדכן יחסים…'; b.disabled = true; }
+  try { await Promise.race([fetchAndStoreGames(), new Promise((r, x) => setTimeout(x, 12000))]); } catch (e) {}
+  saveSheet.busy = false;
+  if (shKey() !== key) { renderFormGames(); toast('נפתח מחזור חדש. בדוק את הסימונים ושמור שוב', 'i'); return; }
+  renderFormGames(); if (shLate()) return;
+  shWrite(false);
+}
+// הטופס כבר שמור והמחזור עוד לא התחיל: טורי המחשב מתעדכנים לפי היחסים החדשים. הטור שלי ושל הבינה לא משתנים
+function shAutoSave() { if (!saveSheet.busy && !shStarted() && (APP.forms || []).some(f => f.sheet && String(f.program) === shKey() && !f.results)) { shLoad(); shWrite(true); } }
+function shWrite(auto) {
+  const G = APP.currentGames; if (!G || !G.length) return;
   const X = shPicks(G), six = shSix(G, X), strategies = { odds: X.odds, stats: X.stats, comb: X.comb, six };
   if (SHEET.ai) strategies.ai = { ...SHEET.ai.picks };
   const old = APP.forms.findIndex(f => f.sheet && String(f.program) === shKey() && !f.results), at = Date.now();
   const form = { id: at, sheet: 1, date: new Date().toLocaleDateString('he-IL'), program: APP.programNumber || '', week: 'מחזור ' + (APP.programNumber || ''), games: JSON.parse(JSON.stringify(G)), manual: { ...SHEET.me }, picks: { ...SHEET.me }, strategies, five: shFive(G, X), sixSrc: SHEET.src, results: null, scores: null, score: null,
     sysData: Object.fromEntries(X.P.map((p, i) => [i, { p: p.comb, m: p.odds, e: p.stats }])) };
   if (SHEET.ai) form.aiPrediction = { meta: SHEET.ai.meta, aiCount: Object.keys(SHEET.ai.picks).length - SHEET.ai.auto, autoCount: SHEET.ai.auto, model: SHEET.ai.model, timestamp: SHEET.ai.ts };
+  if (auto) { const f = APP.forms[old]; if (!f || G.filter(g => g.hasOdds).length < f.games.filter(g => g.hasOdds).length) return; const { ai, ...comp } = strategies; Object.assign(f, { games: form.games, five: form.five, sysData: form.sysData, strategies: { ...f.strategies, ...comp, ...(f.sixSrc === 'me' || f.sixSrc === 'ai' ? { six: f.strategies.six } : {}) } }); try { localStorage.setItem('winner-forms', JSON.stringify(APP.forms)); } catch (e) {} return; }
   if (old >= 0) APP.forms[old] = form; else APP.forms.push(form);
   try { localStorage.setItem('winner-forms', JSON.stringify(APP.forms)); } catch (e) { toast('אין מקום פנוי בדפדפן, הטופס לא נשמר', 'e'); return; }
   SHEET.saved = true; shStore(); updateHomeStats(); updateFormBtn(); homeRound();
@@ -3854,6 +3867,7 @@ async function fetchAndStoreGames() {
       games: APP.currentGames, program: APP.programNumber, date: APP.programDate, ts: Date.now()
     }));
   } catch (e) {}
+  setTimeout(shAutoSave, 0);
   return APP.currentGames;
 }
 
