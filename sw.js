@@ -1,6 +1,6 @@
 /* Winner אנליזר — Service Worker
    בכל עדכון: העלה את VERSION כדי שמשתמשים קיימים יקבלו את הגרסה החדשה אוטומטית. */
-const VERSION = 'v45-official-spread';
+const VERSION = 'v46-slip-design';
 const CACHE = 'winner-cache-' + VERSION;
 const APP_SHELL = [
   './',
