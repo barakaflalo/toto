@@ -370,7 +370,27 @@ span.num{cursor:default!important}
 .race{display:flex;gap:12px;padding:12px 0;border-top:1px solid var(--border)}.race>em{font-style:normal;font-size:20px;font-weight:700;color:var(--accent);width:22px}.race>div{flex:1}
 .race-l{display:flex;justify-content:space-between;align-items:baseline;color:var(--text)}.race-l b{font-size:16px}.race-l span{font-size:14px}.race i{display:block;height:9px;border-radius:2px;background:#ffcc00;margin:7px 0 5px}.race small{font-size:13px;color:var(--text2)}
 .race-n{font-size:13px;color:var(--text2);line-height:1.6;margin-top:12px}
-@media(min-width:760px){.hist-s{grid-template-columns:repeat(6,1fr)}.sheet{width:100%}.sheet .g{width:330px;min-width:260px}.sheet .nm{font-size:15px}.sheet .nm b{display:inline}.sheet .nm i{display:inline;font-style:normal}.sheet .nm small{font-size:13px}.sheet td,.gi{height:52px}.gi{height:51px}.cells{justify-content:center}.cells button{width:40px;height:40px}#ms-ov{align-items:center}.ms-box{border-radius:14px;border:1px solid var(--accent)}}
+.sheet-wrap,.ms-box{scrollbar-color:#7a7b80 #2b2c2f;scrollbar-width:thin}
+@media(min-width:760px){
+.hist-s{grid-template-columns:repeat(6,1fr)}#ms-ov{align-items:center}.ms-box{border-radius:14px;border:1px solid var(--accent)}
+/* במחשב כל 16 המשחקים נכנסים למסך אחד: גובה השורה מחושב לפי גובה החלון */
+#screen-fill-form{--rh:clamp(29px,calc((100dvh - 124px)/16),52px)}#screen-sheet-view{--rh:clamp(29px,calc((100dvh - 172px)/16),52px)}
+#screen-fill-form.active{display:grid;grid-template-columns:auto auto 1fr auto auto;grid-template-rows:52px 1fr;column-gap:14px;align-items:center}
+#screen-fill-form .topbar,#screen-fill-form .sh-info,#screen-fill-form .bottom-white{display:contents}
+#screen-fill-form .topbar>div:last-child{display:none}
+#screen-fill-form .back-btn{order:1;padding:7px 12px;margin-right:12px}#screen-fill-form .topbar-title{order:2}
+#form-program-info{order:3;font-size:14px;line-height:1.3}#form-btn-hint{order:4;margin:0!important;max-width:330px;text-align:left;line-height:1.3}
+#screen-fill-form #refresh-form-btn{grid-column:auto;order:4}#screen-fill-form #form-analyze-btn{order:5;width:auto;min-height:40px;padding:0 20px;margin-left:12px;font-size:15px}
+#screen-fill-form #form-program-info{display:flex;flex-direction:column}
+#screen-fill-form #form-btn-hint{grid-row:1;grid-column:3;justify-self:end}
+#screen-fill-form #form-program-info{grid-row:1;grid-column:3;justify-self:start}
+#screen-fill-form .back-btn{grid-row:1;grid-column:1}#screen-fill-form .topbar-title{grid-row:1;grid-column:2}
+#screen-fill-form #refresh-form-btn{grid-row:1;grid-column:4}#screen-fill-form #form-analyze-btn{grid-row:1;grid-column:5}
+#form-games-list{grid-row:2;grid-column:1/-1;height:100%;border-top:2px solid var(--accent)}
+.sheet{width:100%}.sheet .g{width:auto;min-width:330px}.sheet th,.sheet th>div{height:46px}.sheet th>b{height:46px;line-height:46px}.sheet th>div{gap:1px}.sheet th button{padding:1px 8px}
+.sheet td{height:var(--rh)}.gi{height:calc(var(--rh) - 1px)}.sheet .nm{display:flex;align-items:center;gap:5px;font-size:14px;padding-left:10px}.sheet .nm b{flex-shrink:0}.sheet .nm i{display:inline;font-style:normal}.sheet .nm small{margin:0 auto 0 0;font-size:13px}
+.cells{justify-content:center;gap:3px;padding-left:3px;padding-right:3px}.cells button{width:clamp(32px,2.75vw,42px);min-width:0;height:calc(var(--rh) - 6px)}#screen-fill-form .sheet-tip{display:none}}
+@media(min-width:1000px){body:has(#screen-fill-form.active) #app,#screen-fill-form.active,body:has(#screen-sheet-view.active) #app,#screen-sheet-view.active{max-width:1500px!important}}
 </style>
 </head>
 <body>
@@ -1477,17 +1497,16 @@ function shState() {
 function updateFormBtn() {
   const b = document.getElementById('form-analyze-btn'); if (!b) return;
   const n = Object.keys(SHEET.me).length, late = shStarted();
-  b.textContent = late ? 'המחזור כבר התחיל' : SHEET.saved ? 'עדכן את הטורים השמורים' : 'שמור את כל הטורים';
+  b.textContent = late ? 'השמירה נעולה' : SHEET.saved ? 'עדכן את הטורים השמורים' : 'שמור את כל הטורים';
   b.disabled = late || !(APP.currentGames || []).length; b.classList.toggle('disabled', b.disabled);
   APP.currentPicks = { ...SHEET.me };
   const h = document.getElementById('form-btn-hint'), miss = []; if (n < (APP.currentGames || []).length) miss.push(n ? `בטור שלך חסרים ${APP.currentGames.length - n} סימונים` : 'הטור שלך עדיין ריק'); if (!SHEET.ai) miss.push('טור הבינה עדיין ריק');
-  h.textContent = late ? 'אפשר לצפות. שמירה תיפתח במחזור הבא.' : miss.join(', ');
+  h.textContent = late ? (APP.forms.some(f => f.sheet && String(f.program) === shKey()) ? 'אלה הטורים ששמרת. התוצאות מתעדכנות לבד.' : 'מצב ניסיון: אפשר לסמן ולהפעיל את הבינה, אבל לא לשמור.') : miss.join(', ');
 }
-function shLate() { if (!shStarted()) return false; toast('המחזור כבר התחיל, אי אפשר לשנות סימונים', 'i'); return true; }
+function shLate() { if (!shStarted()) return false; toast('המחזור כבר התחיל, אי אפשר לשמור אותו', 'i'); return true; }
 function shTap(k, i, v) {
   if (k === 'me') return setPick(i, v);
   if (k === 'six') {
-    if (shLate()) return;
     const m = JSON.parse(JSON.stringify(shSix(APP.currentGames, shPicks(APP.currentGames)))), a = m[i] || [];
     const nx = a.includes(v) ? a.filter(x => x !== v) : ['1', 'X', '2'].filter(x => a.includes(x) || x === v);
     if (!nx.length) { toast('חייב להישאר לפחות סימן אחד', 'i'); return; }
@@ -1496,7 +1515,6 @@ function shTap(k, i, v) {
   toast(k === 'ai' ? 'את הטור הזה ממלאת הבינה' : 'את הטור הזה ממלא המחשב. אתה ממלא את טור 1', 'i');
 }
 function setPick(i, v) {
-  if (shLate()) return;
   if (SHEET.me[i] === v) delete SHEET.me[i]; else SHEET.me[i] = v;
   shStore(); renderFormGames();
 }
@@ -1513,7 +1531,6 @@ function shSixOpen() {
   document.getElementById('ms-ov').classList.add('open');
 }
 function shSixSet(k, v) {
-  if (shLate()) return;
   if (k === 'src') { if (v === 'ai' && !SHEET.ai) { toast('קודם מלא את טור הבינה', 'i'); return; } if (v === 'me' && Object.keys(SHEET.me).length < APP.currentGames.length) { toast('קודם מלא את כל הטור שלך', 'i'); return; } SHEET.src = v; }
   else { const x = SHEET[k] + v, o = SHEET[k === 'd' ? 't' : 'd']; if (x < 0 || x + o > APP.currentGames.length) return; SHEET[k] = x; }
   SHEET.six = null; shStore(); renderFormGames(); shSixOpen();
@@ -1532,7 +1549,6 @@ function shDossiers() {
 
 // ----- טור הבינה -----
 async function shFillAI() {
-  if (shLate()) return;
   if (!aiIsConnected()) { showDialog('הבינה לא מחוברת', 'כדי שהבינה תמלא טור צריך לחבר מפתח AI פעם אחת. יש ספקים בחינם.', [{ label: 'חבר עכשיו', cls: 'dlg-ok', fn: () => showScreen('screen-ai-connect') }, { label: 'לא עכשיו', cls: 'dlg-cancel', fn: null }]); return; }
   const btn = () => document.getElementById('ai-column-btn'), say = t => { const b = btn(); if (b) { b.textContent = t; b.disabled = true; } };
   say('אוסף נתונים…');
