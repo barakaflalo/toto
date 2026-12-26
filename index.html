@@ -477,6 +477,8 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
     </div>
     <button id="ai-column-btn" onclick="generateAIColumn()" style="width:100%;padding:9px;margin-bottom:6px;border-radius:9px;border:1px solid var(--accent2);background:var(--accent-bg);color:var(--accent);font-size:12px;font-weight:700;cursor:pointer;font-family:var(--font)">🤖 צור טור AI מבוסס נתונים</button>
     <div id="ai-column-result" style="margin-bottom:8px"></div>
+    <button id="spread-btn" onclick="toggleSpread()" style="width:100%;padding:12px;margin-bottom:6px;border-radius:9px;border:none;background:var(--accent);color:#1a1200;font-size:14px;font-weight:800;cursor:pointer;font-family:var(--font)">🎯 טורים מפוזרים: יותר סיכוי באותו מחיר</button>
+    <div id="spread-panel" style="display:none;margin-bottom:8px"></div>
     <button id="sys-column-btn" onclick="generateSystemColumn()" style="width:100%;padding:9px;margin-bottom:6px;border-radius:9px;border:1px solid var(--green);background:var(--green-bg);color:var(--green);font-size:12px;font-weight:700;cursor:pointer;font-family:var(--font)">📐 צור טור מערכת (חישוב סטטיסטי)</button>
     <div id="sys-column-result" style="margin-bottom:8px"></div>
     <button id="col-builder-btn" onclick="toggleColumnBuilder()" style="width:100%;padding:9px;margin-bottom:6px;border-radius:9px;border:0.5px solid var(--border2);background:var(--bg3);color:var(--text2);font-size:12px;font-weight:700;cursor:pointer;font-family:var(--font)">🎟️ מחולל טורים לפי תקציב</button>
@@ -1505,6 +1507,7 @@ function analyzeForm() {
       sysData = SYS_COLUMN.comps;
     }
   } catch (e) { console.warn('system column', e); }
+  if (SPREAD_COL && SPREAD_COL.cols && String(SPREAD_COL.program) === String(APP.programNumber || '')) strategies.spread = { cols: SPREAD_COL.cols, k: SPREAD_COL.k, est: SPREAD_COL.est };
 
   const form = {
     id: Date.now(),
@@ -1561,8 +1564,7 @@ function renderPerfSources(box) {
   };
   const cal = [[0, .2], [.2, .3], [.3, .4], [.4, .5], [.5, .6], [.6, .75], [.75, 1.01]].map(r => ({ lo: r[0], hi: r[1], n: 0, pSum: 0, hit: 0 }));
   let games = 0, valN = 0, valHit = 0, valRet = 0, favRet = 0, favN = 0, mW = 0, mM = 0, mN = 0;
-  forms.forEach(f => (f.games || []).forEach((g, i) => {
-    const res = f.results[i]; if (!res) return;
+  uniqueGames().forEach(({ f, g, i, res }) => {
     games++;
     const pc = g.hasOdds ? oddsObjProbs(g.odds) : null;
     if (pc) {
@@ -1571,7 +1573,7 @@ function renderPerfSources(box) {
     }
     (g.oddsSources || []).forEach(src => add(src.name, oddsObjProbs(src.odds), res));
     if (g.sys && g.sys.market) add('שוק נקי (בלי מרווח הבוקי)', g.sys.market, res);
-    if (g.sys && g.sys.elo) add('Elo (דירוג מכל התוצאות)', g.sys.elo, res);
+    if (goodElo(g)) add('Elo (דירוג מכל התוצאות)', goodElo(g), res);
     if (f.sysData && f.sysData[i] && f.sysData[i].p) add('📐 טור מערכת (משולב + כיול)', f.sysData[i].p, res);
     if (g.marketOdds) add('שוק (DraftKings + Betexplorer)', oddsObjProbs(g.marketOdds), res);
     if (g.winnerOdds) {
@@ -1585,7 +1587,7 @@ function renderPerfSources(box) {
     }
     const bv = bestValue(g);
     if (bv && bv.ev >= 0.02 && g.winnerOdds) { valN++; if (bv.k === res) { valHit++; valRet += Number(g.winnerOdds[bv.k]) - 1; } else valRet -= 1; }
-  }));
+  });
   const names = Object.keys(acc).sort((a, b) => (acc[a].brier / acc[a].n) - (acc[b].brier / acc[b].n));
   if (!games || !names.length) {
     box.innerHTML = `<div style="padding:24px 20px;text-align:center"><div style="font-size:40px;margin-bottom:10px">🔬</div>
@@ -1608,7 +1610,7 @@ function renderPerfSources(box) {
   box.innerHTML = `<div style="padding:2px">
     <div style="background:var(--accent-bg);border:1px solid var(--accent2);border-radius:12px;padding:14px;margin-bottom:12px;text-align:center">
       <div style="font-size:12px;color:var(--text2)">נמדדו</div>
-      <div style="font-size:24px;font-weight:800;color:var(--accent)">${games} משחקים · ${forms.length} טפסים</div>
+      <div style="font-size:24px;font-weight:800;color:var(--accent)">${games} משחקים · ${new Set(forms.map(f => f.program || f.date)).size} מחזורים</div>
       <div style="font-size:11px;color:var(--text3);margin-top:3px">המדויק ביותר עד עכשיו: ${bestN}</div>
       ${small ? '<div style="font-size:10px;color:var(--amber);margin-top:6px">⚠ עדיין מעט נתונים (מתחת ל-30 משחקים) — אל תסיק מסקנות חזקות</div>' : ''}
     </div>
@@ -1619,7 +1621,7 @@ function renderPerfSources(box) {
     </div>
     <div class="section-lbl">דיוק לפי מקור</div>
     <div class="card"><table class="ms-tbl"><tr><th>מקור</th><th>משחקים</th><th>הפייבוריט ניצח</th><th>ציון דיוק (נמוך=טוב)</th></tr>${rows}</table>
-      <div style="font-size:10px;color:var(--text3);margin-top:8px;line-height:1.6">"הפייבוריט ניצח" = באיזה אחוז מהמשחקים התוצאה עם היחס הנמוך אכן קרתה. כרגע רואים רק "יחס משולב" כי טפסים ישנים לא שמרו את המקורות. כל מקור ייכנס לטבלה במשחקים שיישמרו מעכשיו.</div></div>
+      <div style="font-size:10px;color:var(--text3);margin-top:8px;line-height:1.6">"הפייבוריט ניצח" = באיזה אחוז מהמשחקים התוצאה עם היחס הנמוך אכן קרתה. כל משחק נספר פעם אחת. המקורות נמדדו על מספר שונה של משחקים, ולכן פער קטן ביניהם לא אומר הרבה.</div></div>
     ${calRows ? `<div class="section-lbl" style="margin-top:12px">כיול: האם ההסתברויות אמינות?</div>
     <div class="card"><table class="ms-tbl"><tr><th>האפליקציה אמרה</th><th>מקרים</th><th>ממוצע שאמרה</th><th>קרה בפועל</th><th>פער</th></tr>${calRows}</table>
       <div style="font-size:10px;color:var(--text3);margin-top:8px">אם "קרה בפועל" קרוב ל"ממוצע שאמרה" — ההסתברויות אמינות. פער חיובי = זה קורה יותר ממה שחשבנו; שלילי = פחות. בקבוצות עם מעט מקרים (מתחת ל-30) הפער עלול להיות מקרי.</div></div>` : ''}
@@ -1643,54 +1645,56 @@ function renderPerfMethods(box) {
     </div>`;
     return;
   }
-  const agg = {};
+  // כל שיטה נמדדת פעם אחת לכל מחזור (סימונים זהים באותו מחזור לא נספרים שוב), ומול הפייבוריט באותם משחקים בדיוק
+  const MULTI = ['aiReinforced', 'reinforced', 'systemReinforced', 'spread'];
+  const agg = {}, seen = new Set(); let expP = 0, expN = 0;
   measured.forEach(f => {
-    for (const k in (f.scores || {})) {
-      const s = f.scores[k];
-      if (!s || s.total == null) continue;
-      if (!agg[k]) agg[k] = { correct: 0, total: 0, forms: 0, best: 0 };
-      agg[k].correct += s.correct; agg[k].total += s.total; agg[k].forms++;
-      if (s.correct > agg[k].best) agg[k].best = s.correct;
+    const sc = computeFormScores(f, f.results), fav = favoritePicks(f.games);
+    for (const k in sc) {
+      if (!sc[k]) continue;
+      const picks = k === 'favorite' ? fav : k === 'spread' ? f.strategies.spread.cols : METHOD_META[k] ? METHOD_META[k].picks(f) : null;
+      const key = (f.program || f.date) + '|' + k + '|' + JSON.stringify(picks);
+      if (seen.has(key)) continue; seen.add(key);
+      const a = agg[k] = agg[k] || { correct: 0, total: 0, forms: 0, best: 0, up: 0, down: 0 };
+      a.correct += sc[k].correct; a.total += sc[k].total; a.forms++; a.best = Math.max(a.best, sc[k].correct);
+      if (!MULTI.includes(k) && k !== 'favorite') Object.keys(f.results).forEach(i => {
+        if (!picks[i] || !fav[i]) return; const m = picks[i] === f.results[i], v = fav[i] === f.results[i];
+        if (m && !v) a.up++; if (!m && v) a.down++;
+      });
     }
   });
-  const keys = Object.keys(agg).sort((a, b) => (agg[b].correct / agg[b].total) - (agg[a].correct / agg[a].total));
-  const topRate = keys.length ? agg[keys[0]].correct / agg[keys[0]].total : 0;
-  const favRate = agg.favorite ? agg.favorite.correct / agg.favorite.total : null;   // קו הבנצ'מרק
-  const rows = keys.map((k, idx) => {
-    const a = agg[k]; const pct = a.total ? Math.round(a.correct / a.total * 100) : 0;
-    const avg = a.forms ? (a.correct / a.forms).toFixed(1) : '0';
-    const label = (METHOD_META[k] && METHOD_META[k].label) || k;
-    const isBest = idx === 0 && a.total > 0;
-    const isFav = k === 'favorite';
-    const rate = a.total ? a.correct / a.total : 0;
-    const beatsFav = favRate != null && k !== 'favorite' && rate > favRate;
-    const barColor = isFav ? 'var(--text3)' : (isBest ? 'var(--green)' : 'var(--accent2)');
+  uniqueGames().forEach(({ g, res }) => { const p = g.hasOdds ? oddsObjProbs(g.odds) : null; if (p) { expP += Math.max(p['1'], p['X'], p['2']); expN++; } });
+  const rateOf = k => agg[k].total ? agg[k].correct / agg[k].total : 0;
+  const row = k => {
+    const a = agg[k], pct = Math.round(rateOf(k) * 100), isFav = k === 'favorite', multi = MULTI.includes(k);
     let tag = '';
-    if (isBest && !isFav) tag = ' <span style="font-size:10px;color:var(--green)">🏆 מוביל</span>';
-    else if (beatsFav) tag = ' <span style="font-size:9px;color:var(--green)">↑ מנצח את הפייבוריט</span>';
-    else if (favRate != null && k !== 'favorite' && rate < favRate) tag = ' <span style="font-size:9px;color:var(--text3)">↓ מתחת לפייבוריט</span>';
-    return `<div style="margin-bottom:10px${isFav ? ';padding:8px;background:var(--bg3);border-radius:8px;border:1px dashed var(--border2)' : ''}">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">
-        <div style="font-size:12px;font-weight:600;color:${isFav ? 'var(--text2)' : 'var(--text)'}">${label}${tag}</div>
-        <div style="font-size:11px;color:var(--text2)">${pct}% · ממוצע ${avg}/16</div>
+    if (!isFav && !multi) {
+      const d = a.up - a.down, z = a.up + a.down ? Math.abs(d) / Math.sqrt(a.up + a.down) : 0;
+      tag = z >= 2 ? (d > 0 ? '<span style="color:var(--green)">עדיף על הפייבוריט</span>' : '<span style="color:var(--red)">פחות טוב מהפייבוריט</span>') : '<span style="color:var(--text3)">כמו הפייבוריט (הפער מקרי)</span>';
+    }
+    return `<div style="margin-bottom:12px${isFav ? ';padding:8px;background:var(--bg3);border-radius:8px;border:1px dashed var(--border2)' : ''}">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;gap:8px">
+        <div style="font-size:13px;font-weight:600;color:var(--text)">${(METHOD_META[k] && METHOD_META[k].label) || k}</div>
+        <div style="font-size:12px;color:var(--text2);white-space:nowrap">${pct}% · ממוצע ${(rateOf(k) * 16).toFixed(1)}/16</div>
       </div>
-      <div style="height:8px;background:var(--bg3);border-radius:4px;overflow:hidden">
-        <div style="height:100%;width:${pct}%;background:${barColor};border-radius:4px"></div>
-      </div>
-      <div style="font-size:9px;color:var(--text3);margin-top:2px">${a.correct} פגיעות מתוך ${a.total} · ${a.forms} טפסים · שיא ${a.best}/16${isFav ? ' · זה הרף להשוואה' : ''}</div>
-    </div>`;
-  }).join('');
-  const beatCount = favRate != null ? keys.filter(k => k !== 'favorite' && (agg[k].correct / agg[k].total) > favRate).length : 0;
+      <div style="height:8px;background:var(--bg3);border-radius:4px;overflow:hidden"><div style="height:100%;width:${pct}%;background:${isFav ? 'var(--text3)' : 'var(--accent2)'};border-radius:4px"></div></div>
+      <div style="font-size:11px;color:var(--text3);margin-top:3px">${tag ? tag + ' · ' : ''}${a.forms} טורים שונים · שיא ${a.best}/16</div></div>`;
+  };
+  const by = (a, b) => rateOf(b) - rateOf(a);
+  const single = Object.keys(agg).filter(k => !MULTI.includes(k)).sort(by), multi = Object.keys(agg).filter(k => MULTI.includes(k)).sort(by);
+  const rounds = new Set(measured.map(f => f.program || f.date)).size, off = measured.filter(f => f.official).length;
   box.innerHTML = `<div style="padding:4px 2px">
     <div style="background:var(--accent-bg);border:1px solid var(--accent2);border-radius:12px;padding:14px;margin-bottom:14px;text-align:center">
       <div style="font-size:12px;color:var(--text2)">נמדדו</div>
-      <div style="font-size:26px;font-weight:800;color:var(--accent)">${measured.length} מחזורים</div>
-      <div style="font-size:11px;color:var(--text3);margin-top:2px">השיטה המובילה: ${(METHOD_META[keys[0]]?.label)||keys[0]} · ${Math.round(topRate*100)}%</div>
-      ${favRate != null ? `<div style="font-size:10px;color:${beatCount ? 'var(--green)' : 'var(--text3)'};margin-top:6px">${beatCount ? (beatCount + ' שיטות מנצחות את "תמיד פייבוריט" (' + Math.round(favRate*100) + '%)') : 'אף שיטה עדיין לא עוברת את הפייבוריט (' + Math.round(favRate*100) + '%)'}</div>` : ''}
+      <div style="font-size:26px;font-weight:800;color:var(--accent)">${rounds} מחזורים</div>
+      <div style="font-size:12px;color:var(--text2);margin-top:2px">${measured.length} טפסים · ${off} מאומתים מול התוצאות הרשמיות</div>
+      ${expN && agg.favorite ? `<div style="font-size:12px;color:var(--text2);margin-top:6px;line-height:1.6">לפי היחסים, הפייבוריט היה אמור לנצח ב-${Math.round(expP / expN * 100)}% מהמשחקים. בפועל: ${Math.round(rateOf('favorite') * 100)}%.</div>` : ''}
     </div>
-    <div class="section-lbl">דירוג השיטות לפי דיוק</div>
-    <div class="card">${rows}</div>
-    <div style="font-size:10px;color:var(--text3);text-align:center;margin-top:12px;line-height:1.6">🎯 "פייבוריט" = תמיד הצד עם היחס הנמוך. זה הרף: שיטה ששווה ערך אמיתי צריכה <b>לנצח</b> אותו לאורך זמן.<br>טורים מחוזקים נחשבים פגיעה אם התוצאה באחד הסימנים.</div>
+    <div class="section-lbl">טור אחד, סימן אחד לכל משחק</div>
+    <div class="card">${single.map(row).join('')}</div>
+    ${multi.length ? `<div class="section-lbl" style="margin-top:12px">כמה סימנים או כמה טורים</div><div class="card">${multi.map(row).join('')}
+      <div style="font-size:11px;color:var(--text3);line-height:1.6">כאן יש יותר ניחושים ולכן גם יותר פגיעות. לא משווים את זה לטור אחד.</div></div>` : ''}
+    <div style="font-size:11px;color:var(--text3);text-align:center;margin-top:12px;line-height:1.6">"פייבוריט" הוא תמיד הצד עם היחס הנמוך. שיטה טובה באמת צריכה לנצח אותו לאורך זמן.</div>
   </div>`;
 }
 
@@ -1854,6 +1858,7 @@ function renderAllStrategyRows(f) {
   html += makeRow('🎟️ טור מחוזק', S.reinforced, sc.reinforced);
   html += makeRow('📐 טור מערכת', S.system, sc.system);
   html += makeRow('📐 מערכת מחוזק', S.systemReinforced, sc.systemReinforced);
+  if (S.spread && S.spread.cols) html += spreadBox(S.spread, results);
   html += makeRow('✓ הבחירות שלך', f.manual || f.picks, sc.manual);
   html += makeRow('🎯 פייבוריט (בנצ׳מרק)', favoritePicks(f.games), sc.favorite);
   if (results) html += '<div style="font-size:9px;color:var(--text3);text-align:center;margin-top:4px">מסגרת ירוקה = ניחוש נכון</div>';
@@ -1910,8 +1915,11 @@ function openUpdateResults(formIdx) {
 // האם המשחק עדיין לא הסתיים (לפי תאריך/שעה שנשמרו) — לא מקבלים לו תוצאה
 function gameNotFinished(g) {
   if (!g || !g.date) return false;
-  const t = Date.parse(g.date + 'T' + (g.time || '00:00') + ':00+03:00');
-  return isFinite(t) && Date.now() < t + 100 * 60 * 1000;
+  const t0 = Date.parse(g.date + 'T' + (g.time || '00:00') + ':00Z');
+  if (!isFinite(t0)) return false;
+  let off = 2;                                              // שעון ישראל: 2 בחורף, 3 בקיץ
+  try { off = (Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', hourCycle: 'h23' }).format(t0)) - new Date(t0).getUTCHours() + 24) % 24; } catch (e) {}
+  return Date.now() < t0 - off * 3600000 + 115 * 60 * 1000;
 }
 
 // משיכת תוצאות אמיתיות מהשרת והצגתן
@@ -2072,7 +2080,6 @@ function favoritePicks(games) {
 
 // מחשב ציון לכל שיטה מול התוצאות. מחזיר {method:{correct,total}} רק לשיטות שיש בהן ניחושים
 function computeFormScores(form, results) {
-  const total = Object.keys(results).length;
   const methods = {
     safe: form.strategies?.safe,
     surprise: form.strategies?.surprise,
@@ -2089,13 +2096,20 @@ function computeFormScores(form, results) {
   for (const k in methods) {
     const picks = methods[k];
     if (!picks || !Object.keys(picks).length) { out[k] = null; continue; }
-    let correct = 0;
+    let correct = 0, total = 0;
     Object.keys(results).forEach(i => {
       const pk = picks[i];
+      if (pk == null || pk === '-') return;                  // משחק בלי סימון לא נספר כטעות
+      total++;
       if (Array.isArray(pk)) { if (pk.includes(results[i])) correct++; }
       else if (pk === results[i]) correct++;
     });
-    out[k] = { correct, total };
+    out[k] = total ? { correct, total } : null;
+  }
+  const sp = form.strategies?.spread;                         // טורים מפוזרים: הציון הוא של הטור הטוב ביותר
+  if (sp && sp.cols && sp.cols.length) {
+    const hit = sp.cols.map(c => Object.keys(results).filter(i => c[i] === results[i]).length);
+    out.spread = { correct: Math.max(...hit), total: Object.keys(results).length, cols: sp.cols.length };
   }
   return out;
 }
@@ -2109,6 +2123,7 @@ const METHOD_META = {
   reinforced:   { label: '🎟️ טור מחוזק',    picks: f => f.strategies?.reinforced },
   system:       { label: '📐 טור מערכת',    picks: f => f.strategies?.system },
   systemReinforced: { label: '📐 מערכת מחוזק', picks: f => f.strategies?.systemReinforced },
+  spread:       { label: '🎯 טורים מפוזרים', picks: () => null },
   manual:       { label: '✓ הבחירות שלך',   picks: f => (f.manual || f.picks) },
   favorite:     { label: '🎯 פייבוריט (בנצ׳מרק)', picks: f => favoritePicks(f.games) },
 };
@@ -2208,10 +2223,7 @@ function saveResults(formIdx, silent) {
     bold: sc.bold || { correct: 0, total: tot },
     manual: sc.manual || { correct: 0, total: tot },
   };
-  if (sc.ai) form.scores.ai = sc.ai;
-  if (sc.favorite) form.scores.favorite = sc.favorite;
-  if (sc.aiReinforced) form.scores.aiReinforced = sc.aiReinforced;
-  if (sc.reinforced) form.scores.reinforced = sc.reinforced;
+  Object.keys(sc).forEach(k => { if (sc[k]) form.scores[k] = sc[k]; });
   // השיטה המנצחת (מבין השיטות שיש בהן ניחושים)
   const ranked = Object.keys(sc).filter(k => sc[k]).sort((a,b) => sc[b].correct - sc[a].correct);
   form.best = ranked.length ? { method: ranked[0], correct: sc[ranked[0]].correct, total: sc[ranked[0]].total } : null;
@@ -2245,8 +2257,35 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 // עדכון תוצאות אוטומטי ושקט בכניסה להיסטוריה (בלי כפתור)
 const _autoRes = { running: false, last: {} };
+// v45: כל טופס נבדק מול הסימנים הרשמיים של המחזור (פעם אחת, כשהם זמינים) ומתוקן אם נשמרה בו תוצאה שגויה
+async function officialSync() {
+  const need = (APP.forms || []).filter(f => !f.official && /^\d{6}$/.test(String(f.program || '')) && (f.games || []).length === 16);
+  if (!need.length) return;
+  const progs = [...new Set(need.map(f => String(f.program)))];
+  const r = await fetch(CLOUDFLARE_WORKER_URL + '/?official=' + progs.join(',') + '&t=' + Date.now());
+  const d = r.ok ? await r.json() : null;
+  if (!d || !d.ok || !d.programs) return;
+  let fixed = 0, inForms = 0, synced = 0;
+  need.forEach(f => {
+    const sg = d.programs[String(f.program)]; if (!sg || sg.length !== 16) return;
+    const res = {}, old = f.results || {}; let ch = 0;
+    f.games.forEach((g, i) => { const v = sg[(Number(g.num) || i + 1) - 1]; if (v) { res[i] = v; if (old[i] && old[i] !== v) ch++; } });
+    if (ch) { f.resultsBefore = old; fixed += ch; inForms++; }
+    f.official = true; synced++;
+    APP.pendingResults = res; saveResults(APP.forms.indexOf(f), true);
+  });
+  APP.pendingResults = null;
+  if (synced) {
+    if (NAV.current === 'screen-history') renderHistory();
+    if (NAV.current === 'screen-performance') renderPerformance();
+  }
+  if (fixed) showDialog('תוקנו תוצאות שגויות', 'מצאתי ותיקנתי ' + fixed + ' תוצאות ב-' + inForms + ' טפסים, לפי התוצאות הרשמיות. הציונים ומסך הביצועים חושבו מחדש.', [{ label: 'הבנתי', cls: 'dlg-cancel', fn: null }]);
+}
 async function autoUpdateHistoryResults() {
   if (_autoRes.running || !APP.forms || !APP.forms.length) return;
+  _autoRes.running = true;
+  try { await officialSync(); } catch (e) { console.warn('official', e); }
+  _autoRes.running = false;
   const todo = [];
   APP.forms.forEach((f, i) => {
     const have = f.results ? Object.keys(f.results).length : 0;
@@ -3345,16 +3384,20 @@ let SYS_COLUMN = null;
 const SYS_W_DEFAULT = 0.10;
 function sysNorm(p) { if (!p) return null; const t = (+p['1']||0) + (+p['X']||0) + (+p['2']||0); if (!(t > 0)) return null; return { '1': p['1']/t, 'X': p['X']/t, '2': p['2']/t }; }
 // לומד מהעבר: משקל Elo + תיקון כיול לפי דליים. ללא מספיק נתונים — ברירות מחדל זהירות.
+// כל משחק אמיתי נספר פעם אחת, גם אם אותו מחזור נשמר בכמה טפסים (נלקח הטופס האחרון, שבו הנתונים הכי מלאים)
+function uniqueGames() {
+  const m = new Map();
+  (APP.forms || []).forEach(f => { if (!f.results) return; (f.games || []).forEach((g, i) => { const res = f.results[i]; if (res) m.set((f.program || f.date) + '|' + (g.num || i + 1) + '|' + g.home, { f, g, i, res }); }); });
+  return [...m.values()];
+}
+// Elo שחושב לפני v36 התבסס על תוצאות הפוכות ולכן לא נכנס לחישוב
+function goodElo(g) { return g.sys && g.sys.elo && g.sys.eloV === 2 ? sysNorm(g.sys.elo) : null; }
 function sysLearn() {
   const rows = [];
-  (APP.forms || []).forEach(f => {
-    if (!f.results) return;
-    (f.games || []).forEach((g, i) => {
-      const res = f.results[i]; if (!res) return;
+  uniqueGames().forEach(({ f, g, res }) => {
       const m = sysNorm(g.sys && g.sys.market) || (g.hasOdds ? oddsObjProbs(g.odds) : null);
       if (!m) return;
-      rows.push({ m, e: g.sys && g.sys.elo ? sysNorm(g.sys.elo) : null, res });
-    });
+      rows.push({ m, e: goodElo(g), res });
   });
   const L = { w: SYS_W_DEFAULT, n: rows.length, nElo: 0, adj: null };
   const withElo = rows.filter(r => r.e);
@@ -3375,7 +3418,7 @@ function sysLearn() {
       const hi = edges[bi + 1]; let n = 0, ps = 0, hit = 0;
       rows.forEach(r => ['1','X','2'].forEach(kk => { const p = r.m[kk]; if (p >= lo && p < hi) { n++; ps += p; if (kk === r.res) hit++; } }));
       if (n < 40) return { lo, hi, d: 0, n };
-      const d = (hit / n - ps / n) * (n / (n + 60));
+      const d = (hit / n - ps / n) * (n / (n + 300));   // כיווץ חזק: פער קטן במדגם קטן הוא כמעט תמיד מקרי
       return { lo, hi, d: Math.max(-0.05, Math.min(0.05, d)), n };
     });
   }
@@ -3383,7 +3426,7 @@ function sysLearn() {
 }
 function sysCompute(g, L) {
   const m = sysNorm(g.sys && g.sys.market) || (g.hasOdds ? oddsObjProbs(g.odds) : null);
-  const e = g.sys && g.sys.elo ? sysNorm(g.sys.elo) : null;
+  const e = goodElo(g);
   const eloN = (g.sys && g.sys.eloN) || 0;
   if (!m && !e) return null;
   let p, w = 0;
@@ -3473,6 +3516,128 @@ function applySystemColumn(save) {
   renderFormGames();
   if (save) { APP.currentGames.forEach((g, i) => { if (!APP.currentPicks[i]) APP.currentPicks[i] = 'X'; }); renderFormGames(); analyzeForm(); return; }
   toast('✅ הוחל טור המערכת · אפשר לשמור למטה', 's');
+}
+
+// ===== מחולל טורים מפוזרים =====
+// בוחר N טורים שונים שביחד נותנים את הסיכוי הגבוה ביותר שלפחות אחד מהם יגיע ל-K פגיעות ומעלה.
+// טור = מספר 32 ביט (2 ביטים למשחק). פגיעות מחושבות ב-XOR + ספירת ביטים.
+const SPREAD = {
+  rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; },
+  draw(P, n, rnd) {
+    const out = new Int32Array(n), g = P.length;
+    for (let s = 0; s < n; s++) { let c = 0; for (let i = 0; i < g; i++) { const u = rnd(), p = P[i]; c |= (u < p[0] ? 0 : u < p[0] + p[1] ? 1 : 2) << (2 * i); } out[s] = c; }
+    return out;
+  },
+  pop(x) { x -= (x >>> 1) & 0x55555555; x = (x & 0x33333333) + ((x >>> 2) & 0x33333333); return Math.imul((x + (x >>> 4)) & 0x0F0F0F0F, 0x01010101) >>> 24; },
+  hits(c, s, g) { const d = c ^ s; return g - SPREAD.pop((d | (d >>> 1)) & 0x55555555); },
+  temper(P, t) { return P.map(p => { const q = p.map(v => Math.pow(v, t)), s = q[0] + q[1] + q[2]; return q.map(v => v / s); }); },
+  build(P, N, K, opt) {
+    opt = opt || {};
+    const g = P.length, rnd = SPREAD.rng(opt.seed || 7), S = opt.sims || 24000, C = opt.cands || 2600;
+    const sims = SPREAD.draw(P, S, rnd);
+    const set = new Set();
+    let base = 0; P.forEach((p, i) => { base |= p.indexOf(Math.max(...p)) << (2 * i); }); set.add(base);
+    for (const t of [1, 1.5, 2.2]) SPREAD.draw(SPREAD.temper(P, t), Math.ceil(C / 3), rnd).forEach(c => set.add(c));
+    const cand = Int32Array.from(set), W = (S + 31) >>> 5, bits = new Array(cand.length), gain = new Int32Array(cand.length);
+    for (let j = 0; j < cand.length; j++) {
+      const b = new Uint32Array(W), c = cand[j]; let n = 0;
+      for (let s = 0; s < S; s++) { const d = c ^ sims[s]; if (g - SPREAD.pop((d | (d >>> 1)) & 0x55555555) >= K) { b[s >>> 5] |= 1 << (s & 31); n++; } }
+      bits[j] = b; gain[j] = n;
+    }
+    // חמדן "עצלן": הרווח של טור רק יורד ככל שבוחרים עוד, אז מחשבים מחדש רק את המוביל
+    const cov = new Uint32Array(W), used = new Uint8Array(cand.length), pick = [];
+    while (pick.length < N) {
+      let best = -1, bestG = -1; const fresh = new Set();
+      for (;;) {
+        let j = -1; for (let i = 0; i < cand.length; i++) if (!used[i] && (j < 0 || gain[i] > gain[j])) j = i;
+        if (j < 0) break;
+        if (fresh.has(j)) { best = j; bestG = gain[j]; break; }
+        let n = 0; const b = bits[j]; for (let w = 0; w < W; w++) { const v = b[w] & ~cov[w]; if (v) n += SPREAD.pop(v); }
+        gain[j] = n; fresh.add(j);
+      }
+      if (best < 0) break;
+      used[best] = 1; pick.push(cand[best]); const b = bits[best]; for (let w = 0; w < W; w++) cov[w] |= b[w];
+    }
+    return pick;
+  },
+  // הערכה כנה: על הגרלות חדשות, לא אלה שעליהן בחרנו
+  evaluate(cols, P, n, seed) {
+    const g = P.length, sims = SPREAD.draw(P, n || 60000, SPREAD.rng(seed || 991)), h = new Array(g + 1).fill(0);
+    for (let s = 0; s < sims.length; s++) { let m = 0; for (let j = 0; j < cols.length; j++) { const d = cols[j] ^ sims[s], k = g - SPREAD.pop((d | (d >>> 1)) & 0x55555555); if (k > m) m = k; } h[m]++; }
+    const at = {}; let c = 0; for (let k = g; k >= 0; k--) { c += h[k]; at[k] = c / sims.length; }
+    return at;
+  },
+  signs(c, g) { const a = []; for (let i = 0; i < g; i++) a.push('1X2'[(c >>> (2 * i)) & 3]); return a; }
+};
+
+let SPREAD_COL = null;                                       // {cols:['1X2..'], k, est, program}
+const SPREAD_UI = { n: 24, k: 11 };
+function toggleSpread() {
+  const box = document.getElementById('spread-panel'); if (!box) return;
+  if (!APP.currentGames || !APP.currentGames.length) { toast('טען קודם את משחקי השבוע', 'i'); return; }
+  const open = box.style.display === 'none'; box.style.display = open ? 'block' : 'none'; if (open) renderSpread();
+}
+function spreadProbs() {
+  const L = sysLearn(); let miss = 0;
+  const P = APP.currentGames.map(g => { const c = sysCompute(g, L); if (!c) { miss++; return [0.44, 0.26, 0.30]; } return ['1', 'X', '2'].map(k => c.p[k]); });
+  return { P, miss };
+}
+function spreadPct(v) { v *= 100; return v >= 99.5 ? '99%+' : v >= 10 ? Math.round(v) + '%' : v >= 1 ? v.toFixed(1) + '%' : v.toFixed(2) + '%'; }
+function spreadSet(key, v) { SPREAD_UI[key] = v; renderSpread(); }
+function renderSpread(busy) {
+  const box = document.getElementById('spread-panel'); if (!box) return;
+  const chip = (key, v, label) => `<button onclick="spreadSet('${key}',${v})" aria-pressed="${SPREAD_UI[key] === v}" style="flex:1;min-height:44px;border-radius:9px;border:1px solid ${SPREAD_UI[key] === v ? 'var(--accent2)' : 'var(--border2)'};background:${SPREAD_UI[key] === v ? 'var(--accent-bg)' : 'var(--bg3)'};color:${SPREAD_UI[key] === v ? 'var(--accent)' : 'var(--text2)'};font-size:14px;font-weight:700;cursor:pointer;font-family:var(--font)">${label}</button>`;
+  const mine = SPREAD_COL && String(SPREAD_COL.program) === String(APP.programNumber || '') ? SPREAD_COL : null;
+  let res = '';
+  if (mine) {
+    const e = mine.est, b = mine.one;
+    res = `<table class="ms-tbl" style="margin-top:12px"><tr><th>לפחות</th><th>טור אחד</th><th>${mine.cols.length} הטורים</th></tr>${[9, 10, 11, 12, 13, 14].map(k => `<tr${k === mine.k ? ' style="color:var(--accent);font-weight:700"' : ''}><td>${k} פגיעות</td><td>${spreadPct(b[k])}</td><td>${spreadPct(e[k])}</td></tr>`).join('')}</table>
+      <div style="font-size:12px;color:var(--text2);line-height:1.6;margin-top:8px">זו הערכה מסימולציה, בהנחה שהסיכויים מהיחסים נכונים.${mine.miss ? ' ל-' + mine.miss + ' משחקים אין יחסים, אז נלקח ממוצע כללי.' : ''}</div>
+      <div style="margin-top:10px">${spreadBox(mine, null, true)}</div>
+      <div style="display:flex;gap:6px;margin-top:8px">
+        <button onclick="spreadCopy()" style="flex:1;min-height:44px;border-radius:9px;border:1px solid var(--accent2);background:var(--accent-bg);color:var(--accent);font-size:13px;font-weight:700;cursor:pointer;font-family:var(--font)">העתק טורים</button>
+        <button onclick="spreadSave()" class="btn-gold" style="flex:1;min-height:44px">שמור טופס</button>
+      </div>`;
+  }
+  box.innerHTML = `<div class="card" style="border-color:var(--accent2)">
+    <div style="font-size:13px;color:var(--text2);line-height:1.6;margin-bottom:10px">במקום כפולים ומשולשים סביב טור אחד, המערכת בוחרת טורים שונים זה מזה שמכסים יחד יותר תרחישים.</div>
+    <div style="font-size:12px;color:var(--text2);margin-bottom:5px">כמה טורים?</div>
+    <div style="display:flex;gap:6px;margin-bottom:10px">${[8, 16, 24, 48, 96].map(v => chip('n', v, v)).join('')}</div>
+    <div style="font-size:12px;color:var(--text2);margin-bottom:5px">לאיזו מטרה?</div>
+    <div style="display:flex;gap:6px;margin-bottom:10px">${[10, 11, 12, 13].map(v => chip('k', v, v + '+')).join('')}</div>
+    <button onclick="runSpread()" ${busy ? 'disabled' : ''} class="btn-gold" style="width:100%;min-height:46px;font-size:14px">${busy ? 'מחשב…' : mine ? 'חשב מחדש' : 'בנה טורים'}</button>${res}</div>`;
+}
+function runSpread() {
+  renderSpread(true);
+  setTimeout(() => {
+    try {
+      const { P, miss } = spreadProbs(), g = P.length;
+      const cols = SPREAD.build(P, SPREAD_UI.n, Math.min(SPREAD_UI.k, g));
+      const top = [P.reduce((c, p, i) => c | (p.indexOf(Math.max(...p)) << (2 * i)), 0)];
+      SPREAD_COL = { cols: cols.map(c => SPREAD.signs(c, g).join('')), k: SPREAD_UI.k, est: SPREAD.evaluate(cols, P, 60000), one: SPREAD.evaluate(top, P, 60000), miss, program: APP.programNumber || '' };
+    } catch (e) { toast('החישוב נכשל: ' + e.message, 'e'); }
+    renderSpread();
+  }, 30);
+}
+// רשימת הטורים, משחק 1 מימין. אחרי שיש תוצאות: פגיעות מודגשות והטור הטוב ראשון
+function spreadBox(sp, results, open) {
+  const col = v => v === '1' ? 'var(--green)' : v === 'X' ? 'var(--amber)' : 'var(--red)';
+  let list = sp.cols.map((c, i) => ({ c, i, h: results ? Object.keys(results).filter(k => c[k] === results[k]).length : null }));
+  if (results) list.sort((a, b) => b.h - a.h);
+  const rows = list.map(x => `<div style="display:flex;align-items:center;gap:6px;padding:4px 0;border-bottom:0.5px solid var(--border)"><span style="font-size:11px;color:var(--text3);width:20px">${x.i + 1}</span><span dir="rtl" style="flex:1;display:flex;justify-content:space-between;font-size:13px;font-weight:700">${[...x.c].map((v, k) => `<span style="color:${col(v)};${results && results[k] ? (results[k] === v ? 'text-decoration:underline' : 'opacity:.35') : ''}">${v}</span>`).join('')}</span>${x.h != null ? `<span style="font-size:11px;color:var(--text2);width:34px">${x.h}/16</span>` : ''}</div>`).join('');
+  const head = `🎯 ${sp.cols.length} טורים מפוזרים${results ? ' · הטוב ביותר ' + list[0].h + '/16' : ''}`;
+  return `<details ${open ? 'open' : ''} onclick="event.stopPropagation()" style="margin-bottom:8px"><summary style="font-size:12px;font-weight:600;color:var(--text2);cursor:pointer;padding:6px 0">${head}</summary><div style="max-height:300px;overflow:auto">${rows}</div></details>`;
+}
+function spreadCopy() {
+  if (!SPREAD_COL) return;
+  const t = 'Winner 16 · מחזור ' + (APP.programNumber || '') + '\nמשחק 1 ראשון, משחק 16 אחרון\n' + SPREAD_COL.cols.map((c, i) => '\u200E' + (i + 1) + ') ' + [...c].join(' ')).join('\n');
+  navigator.clipboard.writeText(t).then(() => toast('הטורים הועתקו', 's')).catch(() => toast('ההעתקה נחסמה בדפדפן', 'e'));
+}
+function spreadSave() {
+  if (!SPREAD_COL) return;
+  const fav = favoritePicks(APP.currentGames);
+  APP.currentGames.forEach((g, i) => { if (!APP.currentPicks[i]) APP.currentPicks[i] = fav[i] || SPREAD_COL.cols[0][i]; });
+  renderFormGames(); analyzeForm();
 }
 
 // ===== מחולל טורים לפי מספר כפולים/משולשים =====
