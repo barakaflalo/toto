@@ -370,6 +370,14 @@ span.num{cursor:default!important}
 .race{display:flex;gap:12px;padding:12px 0;border-top:1px solid var(--border)}.race>em{font-style:normal;font-size:20px;font-weight:700;color:var(--accent);width:22px}.race>div{flex:1}
 .race-l{display:flex;justify-content:space-between;align-items:baseline;color:var(--text)}.race-l b{font-size:16px}.race-l span{font-size:14px}.race i{display:block;height:9px;border-radius:2px;background:#ffcc00;margin:7px 0 5px}.race small{font-size:13px;color:var(--text2)}
 .race-n{font-size:13px;color:var(--text2);line-height:1.6;margin-top:12px}
+.cells button.dif:not(.ok):not(.bad){box-shadow:inset 0 0 0 3px #1d6fd8}
+.sheet .nm em{font-style:normal;font-weight:700;font-size:11px;border-radius:4px;padding:1px 5px;margin-inline-end:6px}.nm em.sf{background:#1f6b40;color:#d9ffe8}.nm em.op{background:#7a4a12;color:#ffe3bd}
+.sw{display:flex!important;flex-direction:row!important;gap:4px!important;justify-content:flex-start;padding:0!important;height:auto!important}.sheet .sw button{flex:0 1 auto;border:1px solid #8a8b90;background:none;color:#e8e8ea;border-radius:6px;font:600 12px var(--font);padding:5px 8px;cursor:pointer}.sheet .sw button.on{background:#ffc900;border-color:#ffc900;color:#161616}
+.hr{display:flex;align-items:center;gap:12px;background:var(--bg2);border:1px solid var(--border2);border-radius:12px;padding:12px 14px;margin-bottom:14px}.hr.soon{border:2px solid var(--accent)}.hr>div{flex:1}.hr b{display:block;font-size:14px;color:var(--text)}.hr span{font-size:12px;line-height:1.5;color:var(--text2)}.hr button{background:var(--accent);color:#161616;border:0;border-radius:8px;font:700 13px var(--font);padding:10px 14px;cursor:pointer}
+.ag{background:var(--bg2);border:1px solid var(--border2);border-radius:12px;padding:14px;margin-top:14px;color:var(--text)}.ag>div{display:flex;gap:8px;margin:12px 0}.ag span{flex:1;text-align:center;font-size:12px;color:var(--text2)}.ag em{display:block;font:800 24px var(--font);color:var(--text)}.ag p{font-size:13px;line-height:1.5;color:var(--text2);margin:6px 0 0}
+.lr-s{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;text-align:center;color:var(--text)}.lr-s b{font-size:14px}.lr-s div{font-size:32px;font-weight:800;display:flex;gap:10px}.lr-h{margin-top:12px;text-align:center;font-size:13px;font-weight:700}
+#screen-match-analysis .bottom-white{background:var(--bg2);border-top:1px solid var(--border2)}#screen-match-analysis .bottom-white .btn-primary{background:var(--accent);color:#161616}
+@media(max-width:759px){.sw{flex-direction:column!important}.sheet .sw button{width:100%;padding:3px 4px}}
 .sheet-wrap,.ms-box{scrollbar-color:#7a7b80 #2b2c2f;scrollbar-width:thin}
 @media(min-width:760px){
 .hist-s{grid-template-columns:repeat(6,1fr)}#ms-ov{align-items:center}.ms-box{border-radius:14px;border:1px solid var(--accent)}
@@ -457,6 +465,7 @@ span.num{cursor:default!important}
     </div>
   </div>
   <div class="scroll-body">
+    <div id="home-round"></div>
     <div class="section-lbl" data-i18n="home_actions">פעולות ראשיות</div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px">
       <div class="card home-card" onclick="openFill()" style="cursor:pointer;text-align:center;padding:18px 10px;border-color:var(--accent2);">
@@ -1442,16 +1451,34 @@ function shSix(games, X) {
   rows.forEach((r, j) => { out[r.i] = ['1', 'X', '2'].filter(k => r.o.slice(0, best.m[j]).includes(k)); });
   return out;
 }
+// חמשת הטורים עם הסיכוי הכי גבוה לפגוע בכל 16. הם נבדלים זה מזה במשחקים הצמודים
+function shFive(games, X) {
+  let L = [{ v: 0, m: {} }];
+  games.forEach((g, i) => { const p = X.P[i].comb; if (!p) return; const n = []; L.forEach(c => ['1', 'X', '2'].forEach(k => n.push({ v: c.v + Math.log(Math.max(p[k], .01)), m: { ...c.m, [i]: k } }))); L = n.sort((a, b) => b.v - a.v).slice(0, 5); });
+  return L.length === 5 ? { cols: L.map(c => c.m), x: L.reduce((t, c) => t + Math.exp(c.v - L[0].v), 0) } : null;
+}
+const fiveCols = five => five.cols.map((m, n) => ['k' + n, 'טור ' + (n + 1), shOne(m)]);
+// עד כמה המשחק ברור לפי היחסים: נבדק על 8,105 משחקים (65%+ קרה ב-3 מתוך 4, מתחת ל-45% רק ב-4 מתוך 10)
+// "פתוח" = המשחקים שבהם כפול או משולש מוסיף הכי הרבה סיכוי, אותו חישוב של טור 6 לפי המשולב
+function shTags(games, P) {
+  const { six, src } = SHEET; let m = {};
+  try { SHEET.six = null; SHEET.src = 'comb'; m = shSix(games, { P, comb: Object.fromEntries(P.map((p, i) => [i, p.comb && shTop(p.comb)]).filter(x => x[1])) }); } finally { SHEET.six = six; SHEET.src = src; }
+  return P.map((p, i) => p.odds && Math.max(p.odds['1'], p.odds.X, p.odds['2']) >= .65 ? '<em class="sf">בטוח</em>' : p.odds && (m[i] || []).length > 1 ? '<em class="op">פתוח</em>' : '');
+}
+function shView(v) { SHEET.view = v; renderFormGames(); }
 function shCount(m) { let d = 0, t = 0; Object.values(m).forEach(x => { if (x.length === 2) d++; if (x.length === 3) t++; }); return { d, t, n: 2 ** d * 3 ** t }; }
 
 // ציור הטבלה. משמשת גם למילוי וגם להיסטוריה
-function sheetTable(games, cols, res, edit) {
+function sheetTable(games, cols, res, edit, opt) {
+  opt = opt || {}; const base = opt.five ? cols[0][2] : opt.odds || {};
+  const tags = opt.P ? shTags(games, opt.P) : [];
+  const isDif = (k, i, v) => (opt.five ? k !== 'k0' : k === 'me') && base[i] && ![].concat(base[i]).includes(v);
   const known = i => res && res[i];
   const head = cols.map(([k, name, m], n) => {
     const got = Object.keys(res || {}).filter(i => m[i] && m[i].length), hit = got.filter(i => m[i].includes(res[i])).length;
     let sub = '';
     if (got.length) sub = `<span class="hit">פגע ${hit}/${got.length}</span>`;
-    else if (edit && k === 'me') sub = `<span>${Object.keys(m).length}/${games.length}</span>`;
+    else if (edit && k === 'me') { const df = Object.keys(m).filter(i => isDif('me', i, m[i][0])).length; const k9 = Object.keys(m).length; sub = `<span>${k9 === games.length && df ? `${df} נגד היחסים` : k9 + '/' + games.length}</span>`; }
     else if (edit && k === 'ai') sub = `<button id="ai-column-btn" onclick="shFillAI()">${SHEET.ai ? 'מלא שוב' : 'מלא'}</button>`;
     if (k === 'six') { const c = shCount(m); sub = edit ? `<button onclick="shSixOpen()">${c.d === 1 ? 'כפול אחד' : c.d + ' כפולים'}, ${c.t === 1 ? 'משולש אחד' : c.t + ' משולשים'}</button>` : sub + `<span>${c.n} טורים</span>`; }
     return `<th class="c-${k}"><b>${n + 1}</b><div>${name}${sub}</div></th>`;
@@ -1460,13 +1487,13 @@ function sheetTable(games, cols, res, edit) {
     const o = g.hasOdds && g.odds ? ['1', 'X', '2'].map(v => Number(g.odds[v]).toFixed(2)).join('&ensp;') : g.result || known(i) ? '' : 'אין עדיין יחסים';
     const done = edit && SHEET.done[i];
     return `<tr id="game-row-${i}"${done ? ' class="done"' : ''}><td class="g"><div class="gi">${edit ? `<button class="num" onclick="shDone(${i})" aria-label="סמן שהשורה הועתקה">${done ? '✓' : i + 1}</button>` : `<span class="num">${i + 1}</span>`}
-      <button class="nm" ${edit ? `onclick="openMatchSheet(${i})"` : 'disabled'}><b>${g.home}</b><i> - </i><b>${g.away}</b><small>${o}</small></button></div></td>` +
+      <button class="nm" ${edit ? `onclick="openMatchSheet(${i})"` : 'disabled'}><b>${g.home}</b><i> - </i><b>${g.away}</b><small>${tags[i] || ''}${o}</small></button></div></td>` +
       cols.map(([k, , m]) => `<td class="c-${k}"><div class="cells">${['1', 'X', '2'].map(v => {
-        const on = (m[i] || []).includes(v), r = known(i), cls = (on ? 'on' : '') + (r ? (r === v ? ' real' : '') + (on ? (r === v ? ' ok' : ' bad') : '') : '');
+        const on = (m[i] || []).includes(v), r = known(i), cls = (on ? 'on' + (isDif(k, i, v) ? ' dif' : '') : '') + (r ? (r === v ? ' real' : '') + (on ? (r === v ? ' ok' : ' bad') : '') : '');
         return `<button class="${cls}" ${edit ? `onclick="shTap('${k}',${i},'${v}')"` : 'disabled'} aria-pressed="${on}">${v}</button>`;
       }).join('')}</div></td>`).join('') + '</tr>';
   }).join('');
-  return `<table class="sheet"><thead><tr><th class="g">משחק ויחס ממוצע</th>${head}</tr></thead><tbody>${rows}</tbody></table>`;
+  return `<table class="sheet"><thead><tr><th class="g">${opt.sw ? `<div class="sw"><button class="${opt.five ? '' : 'on'}" onclick="${opt.sw}'')">6 הטורים</button><button class="${opt.five ? 'on' : ''}" onclick="${opt.sw}'five')">5 משלימים</button></div>` : 'משחק ויחס ממוצע'}</th>${head}</tr></thead><tbody>${rows}</tbody></table>`;
 }
 const shOne = o => Object.fromEntries(Object.entries(o || {}).filter(e => e[1]).map(([i, v]) => [i, Array.isArray(v) ? v : [v]]));
 function sheetCols(X, six) { return [['me', SHEET.me], ['ai', SHEET.ai ? SHEET.ai.picks : {}], ['odds', X.odds], ['stats', X.stats], ['comb', X.comb]].map(([k, m]) => [k, SH_NAME[k], shOne(m)]).concat([['six', 'כפולים', six]]); }
@@ -1478,10 +1505,15 @@ function renderFormGames() {
   // אחרי שהמחזור התחיל מציגים את הטורים כפי שנשמרו, כי היחסים כבר נעלמו מהאתרים
   const saved = shStarted() ? [...APP.forms].reverse().find(f => f.sheet && String(f.program) === shKey()) : null;
   const wrap = el.querySelector('.sheet-wrap'), pos = wrap ? [wrap.scrollTop, wrap.scrollLeft] : null;
-  el.innerHTML = `<div class="sheet-wrap">${saved ? sheetTable(saved.games, formCols(saved), { ...res, ...(saved.results || {}) }, false) : sheetTable(games, sheetCols(X, six), res, true)}<p class="sheet-tip">לחיצה על משחק פותחת את הנתונים שלו. לחיצה על המספר מסמנת ✓, כדי לעקוב אחרי מה שכבר העתקת לאתר.</p></div>`;
+  const five = saved ? saved.five : shFive(games, X), on5 = SHEET.view === 'five' && five, sw = five ? 'shView(' : '';
+  const T = saved ? sheetTable(saved.games, on5 ? fiveCols(five) : formCols(saved), { ...res, ...(saved.results || {}) }, false, { five: on5, sw, odds: (saved.strategies || {}).odds })
+    : sheetTable(games, on5 ? fiveCols(five) : sheetCols(X, six), res, true, { five: on5, sw, odds: X.odds, P: X.P });
+  const tip = on5 ? `חמשת הטורים האלה נבחרו כדי להשלים זה את זה. מסגרת כחולה: סימון ששונה מטור 1. ביחד הסיכוי לפרס הראשון גדול בערך פי ${five.x.toFixed(1)} מטור אחד, והוא עדיין קטן מאוד.`
+    : 'לחיצה על משחק פותחת את הנתונים שלו. לחיצה על המספר מסמנת ✓, כדי לעקוב אחרי מה שכבר העתקת לאתר. בטוח: קורה בערך ב-3 מתוך 4. פתוח: כדאי לשקול כפול. מסגרת כחולה בטור שלך: הלכת נגד היחסים.';
+  el.innerHTML = `<div class="sheet-wrap">${T}<p class="sheet-tip">${tip}</p></div>`;
   if (pos) { const w = el.querySelector('.sheet-wrap'); w.scrollTop = pos[0]; w.scrollLeft = pos[1]; }
   document.getElementById('form-program-info').textContent = shState();
-  updateFormBtn();
+  updateFormBtn(); homeRound();
   if (NAV.current === 'screen-fill-form') shDossiers();
 }
 function shStart(g) { if (!g || !g.date) return null; const t = Date.parse(g.date + 'T' + (g.time || '12:00') + ':00Z'); if (!isFinite(t)) return null; let off = 2; try { off = (Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', hourCycle: 'h23' }).format(t)) - new Date(t).getUTCHours() + 24) % 24; } catch (e) {} return t - off * 3600000; }
@@ -1501,7 +1533,7 @@ function updateFormBtn() {
   b.disabled = late || !(APP.currentGames || []).length; b.classList.toggle('disabled', b.disabled);
   APP.currentPicks = { ...SHEET.me };
   const h = document.getElementById('form-btn-hint'), miss = []; if (n < (APP.currentGames || []).length) miss.push(n ? `בטור שלך חסרים ${APP.currentGames.length - n} סימונים` : 'הטור שלך עדיין ריק'); if (!SHEET.ai) miss.push('טור הבינה עדיין ריק');
-  h.textContent = late ? (APP.forms.some(f => f.sheet && String(f.program) === shKey()) ? 'אלה הטורים ששמרת. התוצאות מתעדכנות לבד.' : 'מצב ניסיון: אפשר לסמן ולהפעיל את הבינה, אבל לא לשמור.') : miss.join(', ');
+  h.textContent = late ? (APP.forms.some(f => f.sheet && String(f.program) === shKey()) ? 'אלה הטורים ששמרת. התוצאות מתעדכנות לבד.' : 'מצב ניסיון: אפשר לסמן ולהפעיל את הבינה, אבל לא לשמור.') : SHEET.view === 'five' ? 'מסגרת כחולה: שונה מטור 1. נשמר יחד עם שאר הטורים.' : miss.join(', ') || 'מסגרת כחולה: הלכת נגד היחסים. פתוח: כדאי לשקול כפול.';
 }
 function shLate() { if (!shStarted()) return false; toast('המחזור כבר התחיל, אי אפשר לשמור אותו', 'i'); return true; }
 function shTap(k, i, v) {
@@ -1512,7 +1544,7 @@ function shTap(k, i, v) {
     if (!nx.length) { toast('חייב להישאר לפחות סימן אחד', 'i'); return; }
     m[i] = nx; SHEET.six = m; shStore(); renderFormGames(); return;
   }
-  toast(k === 'ai' ? 'את הטור הזה ממלאת הבינה' : 'את הטור הזה ממלא המחשב. אתה ממלא את טור 1', 'i');
+  toast(k[0] === 'k' ? 'את הטורים המשלימים בוחר המחשב' : k === 'ai' ? 'את הטור הזה ממלאת הבינה' : 'את הטור הזה ממלא המחשב. אתה ממלא את טור 1', 'i');
 }
 function setPick(i, v) {
   if (SHEET.me[i] === v) delete SHEET.me[i]; else SHEET.me[i] = v;
@@ -1582,12 +1614,12 @@ function saveSheet() {
   const X = shPicks(G), six = shSix(G, X), strategies = { odds: X.odds, stats: X.stats, comb: X.comb, six };
   if (SHEET.ai) strategies.ai = { ...SHEET.ai.picks };
   const old = APP.forms.findIndex(f => f.sheet && String(f.program) === shKey() && !f.results), at = Date.now();
-  const form = { id: at, sheet: 1, date: new Date().toLocaleDateString('he-IL'), program: APP.programNumber || '', week: 'מחזור ' + (APP.programNumber || ''), games: JSON.parse(JSON.stringify(G)), manual: { ...SHEET.me }, picks: { ...SHEET.me }, strategies, sixSrc: SHEET.src, results: null, scores: null, score: null,
+  const form = { id: at, sheet: 1, date: new Date().toLocaleDateString('he-IL'), program: APP.programNumber || '', week: 'מחזור ' + (APP.programNumber || ''), games: JSON.parse(JSON.stringify(G)), manual: { ...SHEET.me }, picks: { ...SHEET.me }, strategies, five: shFive(G, X), sixSrc: SHEET.src, results: null, scores: null, score: null,
     sysData: Object.fromEntries(X.P.map((p, i) => [i, { p: p.comb, m: p.odds, e: p.stats }])) };
   if (SHEET.ai) form.aiPrediction = { meta: SHEET.ai.meta, aiCount: Object.keys(SHEET.ai.picks).length - SHEET.ai.auto, autoCount: SHEET.ai.auto, model: SHEET.ai.model, timestamp: SHEET.ai.ts };
   if (old >= 0) APP.forms[old] = form; else APP.forms.push(form);
   try { localStorage.setItem('winner-forms', JSON.stringify(APP.forms)); } catch (e) { toast('אין מקום פנוי בדפדפן, הטופס לא נשמר', 'e'); return; }
-  SHEET.saved = true; shStore(); updateHomeStats(); updateFormBtn();
+  SHEET.saved = true; shStore(); updateHomeStats(); updateFormBtn(); homeRound();
   toast(old >= 0 ? 'הטורים עודכנו' : 'כל הטורים נשמרו. התוצאות ייבדקו לבד', 's');
 }
 
@@ -1596,31 +1628,63 @@ function formCols(f) {
   const S = f.strategies || {}, six = S.six || S.aiReinforced || S.reinforced || S.systemReinforced;
   return [['me', f.manual || f.picks], ['ai', S.ai], ['odds', S.odds || favoritePicks(f.games)], ['stats', S.stats], ['comb', S.comb || S.system]].filter(x => x[1] && Object.keys(x[1]).length).map(([k, m]) => [k, SH_NAME[k], shOne(m)]).concat(six ? [['six', 'כפולים', shOne(six)]] : []);
 }
-function openFormSheet(i) {
+function openFormSheet(i, v) {
   const f = APP.forms[i]; if (!f) return;
-  document.getElementById('sheet-view').innerHTML = `<div class="sheet-wrap">${sheetTable(f.games, formCols(f), f.results || {}, false)}</div>`;
+  document.getElementById('sheet-view').innerHTML = `<div class="sheet-wrap">${sheetTable(f.games, v && f.five ? fiveCols(f.five) : formCols(f), f.results || {}, false, { five: v && f.five, sw: f.five ? `openFormSheet(${i},` : '', odds: (f.strategies || {}).odds })}</div>`;
   document.getElementById('sheet-view-title').textContent = 'מחזור ' + (f.program || f.date);
   const n = Object.keys(f.results || {}).length;
   document.getElementById('sheet-view-info').textContent = n ? `${n === f.games.length ? 'כל התוצאות נכנסו' : n + '/' + f.games.length + ' תוצאות נכנסו'}. ירוק: פגיעה. אדום: טעות. מסגרת ירוקה: מה שקרה.` : 'התוצאות ייכנסו לבד אחרי המשחקים.';
-  showScreen('screen-sheet-view');
+  if (NAV.current !== 'screen-sheet-view') showScreen('screen-sheet-view');
 }
 function historyScores(f) {
   const sc = f.results ? computeFormScores(f, f.results) : {}, C = formCols(f), key = { me: 'manual', ai: 'ai', odds: f.strategies && f.strategies.odds ? 'odds' : 'favorite', stats: 'stats', comb: f.strategies && f.strategies.comb ? 'comb' : 'system' };
   const list = C.filter(c => c[0] !== 'six').map(([k, name]) => ({ k, name, s: sc[key[k]] })).filter(x => x.s), top = Math.max(0, ...list.map(x => x.s.correct));
   const six = C.find(c => c[0] === 'six'); let sx = null;
   if (six && f.results) { const g = Object.keys(f.results).filter(i => six[2][i]); sx = { correct: g.filter(i => six[2][i].includes(f.results[i])).length, total: g.length }; }
-  return { list, top, sx };
+  let fv = null; if (f.five && f.results) fv = Math.max(...f.five.cols.map(m => Object.keys(f.results).filter(i => m[i] === f.results[i]).length));
+  return { list, top, sx, fv };
 }
 function renderHistory() {
   const el = document.getElementById('history-content'), cnt = document.getElementById('history-count');
   cnt.textContent = APP.forms.length === 1 ? 'טופס אחד' : APP.forms.length ? APP.forms.length + ' טפסים' : '';
   if (!APP.forms.length) { el.innerHTML = '<div class="empty"><b>אין עדיין טפסים</b><p>מלא את הטורים של המחזור ושמור. אחרי המשחקים תראה כאן כמה פגע כל טור.</p><button class="btn-primary" onclick="openFill()">מלא טורים</button></div>'; return; }
   el.innerHTML = APP.forms.map((f, i) => ({ f, i })).reverse().map(({ f, i }) => {
-    const { list, top, sx } = historyScores(f), n = Object.keys(f.results || {}).length;
+    const { list, top, sx, fv } = historyScores(f), n = Object.keys(f.results || {}).length;
     return `<div class="hist"><div class="hist-h"><b>מחזור ${f.program || ''}</b><span>${f.date}</span></div>
-      ${n ? `<div class="hist-s">${list.map(x => `<div class="${x.s.correct === top && top ? 'win' : ''}"><b>${x.s.correct}</b><span>${x.name}</span></div>`).join('')}${sx ? `<div class="sx"><b>${sx.correct}</b><span>כפולים</span></div>` : ''}</div>${n < f.games.length ? `<p>${n} מתוך ${f.games.length} תוצאות נכנסו</p>` : ''}` : '<p>ממתין לתוצאות</p>'}
+      ${n ? `<div class="hist-s">${list.map(x => `<div class="${x.s.correct === top && top ? 'win' : ''}"><b>${x.s.correct}</b><span>${x.name}</span></div>`).join('')}${sx ? `<div class="sx"><b>${sx.correct}</b><span>כפולים</span></div>` : ''}${fv != null ? `<div class="sx"><b>${fv}</b><span>משלימים</span></div>` : ''}</div>${n < f.games.length ? `<p>${n} מתוך ${f.games.length} תוצאות נכנסו</p>` : ''}` : '<p>ממתין לתוצאות</p>'}
       <div class="hist-b"><button onclick="openFormSheet(${i})">הצג את הטבלה</button><button onclick="openUpdateResults(${i})">בדוק תוצאות</button><button class="del" onclick="deleteForm(${i})">מחק</button></div></div>`;
   }).join('');
+}
+
+// ----- נגד היחסים: האם זה משתלם לך -----
+function shAgainst() {
+  const last = {}; (APP.forms || []).filter(f => f.results && (f.sheet || f.manual)).forEach(f => { last[f.program || f.id] = f; });
+  const r = { n: 0, me: 0, odds: 0 };
+  Object.values(last).forEach(f => { const me = f.manual || {}, od = (f.strategies || {}).odds || favoritePicks(f.games); Object.entries(f.results).forEach(([i, x]) => { const a = me[i], b = od && od[i]; if (!/^[1X2]$/.test(a) || !/^[1X2]$/.test(b) || a === b) return; r.n++; if (a === x) r.me++; if (b === x) r.odds++; }); });
+  return r;
+}
+function againstHtml() {
+  const r = shAgainst(); if (!r.n) return '<div class="ag"><b>כשאתה הולך נגד היחסים</b><p>כאן תראה אם זה משתלם לך. זה יתמלא אחרי מחזור שבו סימנת אחרת מהיחסים.</p></div>';
+  const d = r.me - r.odds;
+  return `<div class="ag"><b>כשאתה הולך נגד היחסים</b><div><span><em>${r.me}</em>אתה צדקת</span><span><em>${r.odds}</em>היחסים צדקו</span><span><em>${r.n - r.me - r.odds}</em>אף אחד</span></div><p>${r.n === 1 ? 'משחק אחד' : r.n + ' משחקים'} שבהם סימנת אחרת. ${d > 0 ? 'עד עכשיו זה השתלם לך.' : d < 0 ? 'עד עכשיו היה עדיף ללכת עם היחסים.' : 'עד עכשיו זה יוצא שווה.'}${r.n < 50 ? ' עוד מוקדם להסיק.' : ''}</p></div>`;
+}
+
+// ----- תזכורת לפני המשחק הראשון -----
+function shFirst() { return (APP.currentGames || []).filter(g => shStart(g)).sort((a, b) => shStart(a) - shStart(b))[0]; }
+function homeRound() {
+  const el = document.getElementById('home-round'); if (!el) return;
+  const f = shFirst(); if (!f || shStarted()) { el.innerHTML = ''; return; }
+  shLoad();
+  const left = shStart(f) - Date.now(), h = Math.floor(left / 3600000), soon = left < 4 * 3600000 && !SHEET.saved;
+  const t = h >= 48 ? `בעוד ${Math.floor(h / 24)} ימים` : h >= 24 ? 'בעוד יום' : h > 1 ? `בעוד ${h} שעות` : h === 1 ? 'בעוד שעה' : 'בעוד פחות משעה';
+  el.innerHTML = `<div class="hr${soon ? ' soon' : ''}"><div><b>מחזור ${shKey()} ננעל ${t}</b><span>המשחק הראשון: ${f.day} ב-${f.time}. ${SHEET.saved ? 'הטורים שלך שמורים.' : 'עוד לא שמרת טורים.'}</span></div><button onclick="shRemind()">תזכורת</button></div>`;
+}
+function shRemind() {
+  const f = shFirst(); if (!f) return;
+  const st = shStart(f), z = t => new Date(t).toISOString().replace(/[-:]|\.\d+/g, ''), a = z(st - 5400000), b = z(st), title = 'ווינר 16: לעדכן יחסים ולשמור טורים', txt = `מחזור ${shKey()}. המשחק הראשון ב-${f.time}. ${location.origin}`;
+  const google = () => window.open('https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent(title) + '&dates=' + a + '/' + b + '&details=' + encodeURIComponent(txt), '_blank', 'noopener');
+  const file = () => { const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//AppNest//Winner//HE', 'BEGIN:VEVENT', 'UID:winner-' + shKey() + '@appnest', 'DTSTAMP:' + z(Date.now()), 'DTSTART:' + a, 'DTEND:' + b, 'SUMMARY:' + title, 'DESCRIPTION:' + txt, 'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + title, 'TRIGGER:PT0M', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n'); const l = document.createElement('a'); l.href = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' })); l.download = 'winner-' + shKey() + '.ics'; l.click(); };
+  showDialog('תזכורת לפני המשחק הראשון', 'נוסיף ליומן שלך אירוע שעה וחצי לפני המשחק הראשון. היומן יזכיר לך גם כשהאפליקציה סגורה.', [{ label: 'יומן גוגל', cls: 'dlg-ok', fn: google }, { label: 'קובץ ליומן אחר', cls: 'dlg-ok', fn: file }, { label: 'ביטול', cls: 'dlg-cancel', fn: null }]);
 }
 
 // ----- התחרות: מי פוגע הכי הרבה -----
@@ -1635,10 +1699,11 @@ function renderRace(box) {
     if (sx) { sixR++; sixSum += sx.correct; sixBest = Math.max(sixBest, sx.correct); }
   });
   const R = Object.values(A).filter(a => a.r).sort((a, b) => b.sum / b.r - a.sum / a.r), n = Object.keys(last).length;
-  if (!n) { box.innerHTML = '<div class="empty"><b>התחרות מתחילה במחזור הבא</b><p>שמור את כל הטורים לפני המשחקים. אחרי שכל התוצאות ייכנסו, תראה כאן מי פגע יותר: אתה, הבינה, היחסים, הסטטיסטיקה או השילוב.</p><p>המחזורים הקודמים שלך נמצאים בלשונית "כל ההיסטוריה".</p></div>'; return; }
+  if (!n) { box.innerHTML = '<div class="empty"><b>התחרות מתחילה במחזור הבא</b><p>שמור את כל הטורים לפני המשחקים. אחרי שכל התוצאות ייכנסו, תראה כאן מי פגע יותר: אתה, הבינה, היחסים, הסטטיסטיקה או השילוב.</p><p>המחזורים הקודמים שלך נמצאים בלשונית "כל ההיסטוריה".</p></div>' + againstHtml(); return; }
   box.innerHTML = `<div class="race-t"><b>${R[0].n}</b><span>${n === 1 ? 'ניצח במחזור הראשון' : 'מוביל אחרי ' + n + ' מחזורים'}</span></div>
     ${R.map((a, i) => `<div class="race"><em>${i + 1}</em><div><div class="race-l"><b>${a.n}</b><span>ממוצע ${(a.sum / a.r).toFixed(1)} מתוך 16</span></div><i style="width:${a.sum / a.r / 16 * 100}%"></i><small>${a.r === 1 ? 'מחזור אחד' : a.r + ' מחזורים'}, ${a.wins ? 'מקום ראשון ' + (a.wins === 1 ? 'פעם אחת' : a.wins + ' פעמים') : 'עוד לא היה ראשון'}, שיא ${a.best}</small></div></div>`).join('')}
     ${sixR ? `<p class="race-n">טור הכפולים: ממוצע ${(sixSum / sixR).toFixed(1)}, שיא ${sixBest}. הוא לא מתחרה, כי יש בו יותר סימונים.</p>` : ''}
+    ${againstHtml()}
     ${n < 20 ? '<p class="race-n">עדיין מוקדם לקבוע מי באמת טוב יותר. עד כ-20 מחזורים הפער יכול להיות פשוט מזל.</p>' : ''}`;
 }
 
@@ -2481,6 +2546,7 @@ async function loadLineGames(silent) {
     APP.lineGames = data.games;
     try { localStorage.setItem('winner-line', JSON.stringify({ games: data.games, ts: Date.now() })); } catch(e){}
     if (APP.matchSource === 'line') renderMatchList();
+    lrLoad();
     if (!silent) {
       if (data.games.length) toast('✅ ' + data.games.length + ' משחקים נטענו', 'success');
       else toast('אין כרגע משחקי ליין פתוחים', 'info');
@@ -2488,6 +2554,45 @@ async function loadLineGames(silent) {
   } catch (e) {
     if (!silent) { toast('שגיאה בטעינת הליין: ' + e.message, 'error'); renderMatchList(); }
   }
+}
+
+// ----- תוצאות לרשימת "כל המשחקים": התאמה זהירה בין שמות שני המקורות -----
+const LR_GEN = new Set(['יונייטד','סיטי','טאון','אתלטיק','אתלתיק','הפועל','מכבי','ביתר','עירוני','בני','אל','אס','סי','אף','סנט','ריאל','ספורטינג','דינמו','רוברס','ריינגרס','united','city','fc','sc','town','al','קאונטי','וונדררס','אלביון']);
+function lrWords(s) { return String(s || '').toLowerCase().replace(/["'׳״`’.&]/g, '').replace(/[()\-]/g, ' ').replace(/ץ/g, 'צ').replace(/ף/g, 'פ').replace(/ך/g, 'כ').replace(/ן/g, 'נ').replace(/ם/g, 'מ').split(/\s+/).filter(w => w.length > 1); }
+const LR_G = new Set([...LR_GEN].map(w => lrWords(w)[0]).filter(Boolean));
+function lrDist(a, b) { let p = [...Array(b.length + 1).keys()]; for (let i = 1; i <= a.length; i++) { const c = [i]; for (let j = 1; j <= b.length; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = c; } return p[b.length]; }
+function lrWord(a, b) { if (a === b) return 1; const n = v => v.replace(/[אויהע]/g, '').replace(/ט/g, 'ת').replace(/ק/g, 'כ').replace(/צ/g, 'ס'), x = n(a), y = n(b); if (x.length > 1 && x === y) return .9; const L = Math.max(a.length, b.length), d = lrDist(a, b); return L >= 5 && d / L <= .3 ? .8 : 0; }
+// 0 = לא אותה קבוצה, 1 = זהה. מילה כללית כמו "יונייטד" לא מספיקה לבדה
+function lrTeam(a, b) {
+  if (/נוער|\(נ\)|נשים|עד \d\d|women|u\d\d/i.test(a) !== /נוער|\(נ\)|נשים|עד \d\d|women|u\d\d/i.test(b)) return 0;
+  const A = lrWords(a), B = lrWords(b); let s = 0, own = 0;
+  A.forEach(w => { const m = Math.max(0, ...B.map(v => lrWord(w, v))); s += m; if (m && !LR_G.has(w)) own = Math.max(own, m); });
+  return own ? s / Math.min(A.length, B.length) * own * (.7 + .3 * Math.min(A.length, B.length) / Math.max(A.length, B.length)) : 0;
+}
+function lrOdds(a, b) { return a && b ? ['1', 'X', '2'].every(k => Math.abs(a[k] - b[k]) < .11) : false; }
+function lrAttach(games, scores) {
+  const used = new Set(), pick = (g, f) => { const c = scores.filter(s => !used.has(s) && f(g, s)); return c.length === 1 ? c[0] : null; };
+  const both = (g, s) => lrTeam(g.home, s.h) >= .55 && lrTeam(g.away, s.a) >= .55;
+  const one = (g, s) => (lrTeam(g.home, s.h) >= .55 || lrTeam(g.away, s.a) >= .55) && lrOdds(g.odds, s.o);
+  [both, one].forEach(f => games.forEach(g => { if (g.lr) return; const s = pick(g, f); if (s) { g.lr = s; used.add(s); } }));
+  return games;
+}
+const lrDay = back => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(Date.now() - back * 86400000);
+async function lrLoad() {
+  const G = APP.lineGames || []; if (!G.length) return;
+  const get = async d => { try { const r = await (await fetch(CLOUDFLARE_WORKER_URL + '/?scores=' + d)).json(); return r.ok ? r.games : []; } catch (e) { return []; } };
+  lrAttach(G, await get(lrDay(0)));
+  // אחרי חצות הרשימה עוד מכילה את משחקי אתמול
+  const left = G.filter(g => !g.lr && /הסתיים/.test(g.status || ''));
+  if (left.length > G.length / 4) lrAttach(left, await get(lrDay(1)));
+  G.forEach(g => {
+    const s = g.lr; if (!s) return;
+    g.scoreHome = s.hs; g.scoreAway = s.as; g.live = s.g === 3;
+    if (s.g === 4) { g.status = s.x ? s.st : 'הסתיים'; if (!s.x) g.result = s.hs > s.as ? '1' : s.hs < s.as ? '2' : 'X'; } else g.status = s.st || 'משוחק עכשיו';
+  });
+  if (APP.lineGames !== G) return;
+  try { localStorage.setItem('winner-line', JSON.stringify({ games: G, ts: Date.now() })); } catch (e) {}
+  if (APP.matchSource === 'line') renderMatchList();
 }
 
 async function loadGamesForMatch() { // תאימות לאחור — טוען את טופס השבוע
@@ -2546,8 +2651,8 @@ function renderMatchList() {
     let tag = '';
     if (g.result) {
       const rc = g.result==='1'?'var(--green)':g.result==='2'?'var(--red)':'var(--amber)';
-      const sc = (g.scoreHome!=null&&g.scoreAway!=null)?` ${g.scoreHome}-${g.scoreAway}`:'';
-      tag = `<span style="font-size:10px;font-weight:700;color:${rc}">סופי ${g.result}${sc}</span>`;
+      const hit = g.hasOdds && /^[1X2]$/.test(g.pick || '') ? (g.pick === g.result ? ' <span style="color:var(--green)">ההמלצה פגעה</span>' : ` <span style="color:var(--red)">ההמלצה ${g.pick} פספסה</span>`) : '';
+      tag = `<span style="font-size:11px;font-weight:700;color:${rc}">יצא ${g.result}${hit}</span>`;
     } else if (g.hasOdds && g.pick && g.pick!=='?') {
       const pc = g.pick==='1'?'var(--green)':g.pick==='X'?'var(--amber)':'var(--red)';
       tag = `<span style="font-size:10px;font-weight:700;color:${pc}">המלצה ${g.pick}</span>`;
@@ -2561,7 +2666,7 @@ function renderMatchList() {
     return `<div onclick="analyzeSelectedGame(${i})" style="background:var(--bg2);border:1px solid var(--border);border-radius:var(--radius);padding:11px 12px;margin-bottom:8px;cursor:pointer;display:flex;align-items:center;gap:10px;transition:border-color .15s" onmouseover="this.style.borderColor='var(--accent2)'" onmouseout="this.style.borderColor='var(--border)'">
       ${timeBadge}
       <div style="flex:1;min-width:0">
-        <div style="font-size:13px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${g.home} <span style="color:var(--text3)">—</span> ${g.away}</div>
+        <div style="font-size:13px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${g.home}${(g.result || g.live || g.lr) && g.scoreHome != null ? ` <b style="color:var(--accent)">${g.scoreHome} - ${g.scoreAway}</b> ` : ' <span style="color:var(--text3)">-</span> '}${g.away}</div>
         <div style="display:flex;align-items:center;gap:8px;margin-top:3px">
           ${meta?`<span style="font-size:10px;color:var(--text3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${meta}</span>`:''}
           ${tag}
@@ -2602,7 +2707,7 @@ function renderMatchAnalysis(home, away, match, reversed) {
   html += `<div class="card" style="margin-bottom:10px;text-align:center">
     <div style="font-size:14px;font-weight:700;color:var(--text)">${home} — ${away}</div>
     ${match.league ? `<div style="font-size:10px;color:var(--text3);margin-top:3px">${match.league}</div>` : ''}
-    ${match.status ? `<div style="font-size:10px;color:var(--accent);margin-top:2px">${match.status}</div>` : ''}
+    ${match.status ? `<div style="font-size:12px;color:var(--accent);margin-top:2px">${match.status}${!match.result && match.lr ? `: ${home} ${match.scoreHome} - ${match.scoreAway} ${away}` : ''}</div>` : ''}
   </div>` + aiBtn + '<div id="ai-deep-result"></div>';
 
   // 1) יש תוצאה סופית → מציגים אותה
@@ -2614,12 +2719,12 @@ function renderMatchAnalysis(home, away, match, reversed) {
     const winTxt = rres==='1'?('ניצחון '+home):rres==='2'?('ניצחון '+away):'תיקו';
     html += `<div class="card" style="border-color:${winC}">
       <div style="text-align:center;padding:6px 0">
-        ${(sH!=null&&sA!=null)?`<div style="font-size:30px;font-weight:800;color:var(--text)">${sH} - ${sA}</div>`:''}
+        ${(sH!=null&&sA!=null)?`<div class="lr-s"><b>${home}</b><div><span>${sH}</span><span>-</span><span>${sA}</span></div><b>${away}</b></div>`:''}
         <div style="display:inline-flex;align-items:center;gap:8px;margin-top:8px;background:${winC};color:#fff;border-radius:8px;padding:6px 14px">
           <span style="font-size:18px;font-weight:800">${rres}</span>
           <span style="font-size:12px;font-weight:600">${winTxt}</span>
         </div>
-        <div style="font-size:10px;color:var(--text3);margin-top:10px">תוצאה סופית מהמקור</div>
+        ${match.hasOdds && /^[1X2]$/.test(match.pick || '') ? `<div class="lr-h" style="color:${match.pick === match.result ? 'var(--green)' : 'var(--red)'}">ההמלצה לפני המשחק: ${norm(match.pick)}. ${match.pick === match.result ? 'פגעה' : 'פספסה'}</div>` : ''}
       </div>
     </div>`;
     content.innerHTML = html;
@@ -2663,7 +2768,7 @@ function renderMatchAnalysis(home, away, match, reversed) {
     </div><div id="match-linemove"></div><div id="match-final-result"></div>`;
     content.innerHTML = html;
     loadLineMove(match, reversed);
-    loadFinalResult(match.home, match.away, rec, reversed);
+    if (shStart(match) && shStart(match) < Date.now()) loadFinalResult(match.home, match.away, rec, reversed, match.date);
     return;
   }
 
@@ -2686,7 +2791,7 @@ async function loadLineMove(match, reversed) {
     const nm = s => (s || '').replace(/["'׳.\-]/g, '').replace(/\s+/g, '').trim();
     const nh = nm(match.home), na = nm(match.away);
     let g = null;
-    if (match.num != null) g = data.games.find(x => Number(x.num) === Number(match.num));
+    if (match.num != null && APP.matchSource === 'form') g = data.games.find(x => Number(x.num) === Number(match.num));
     if (!g) g = data.games.find(x => (nm(x.home) === nh && nm(x.away) === na) || (nm(x.home) === na && nm(x.away) === nh));
     if (!g || g.snapshots < 2 || !g.first || !g.last) return;   // צריך לפחות 2 snapshots
     const flip = reversed;
@@ -2715,12 +2820,13 @@ async function loadLineMove(match, reversed) {
 }
 
 // מושך את תוצאת הסיום מהמאגר ומציג קוביית תוצאה + ✓/✗ מול ההמלצה
-async function loadFinalResult(home, away, rec, reversed) {
+async function loadFinalResult(home, away, rec, reversed, date) {
   try {
     const url = CLOUDFLARE_WORKER_URL + '/?matchresult=1&home=' + encodeURIComponent(home) + '&away=' + encodeURIComponent(away) + '&t=' + Date.now();
     const data = await (await fetch(url)).json();
     const box = document.getElementById('match-final-result');
-    if (!box || !data || !data.found) return;
+    // רק תוצאה מיום המשחק והלאה. בלי הבדיקה הוצגה תוצאה של מפגש ישן
+    if (!box || !data || !data.found || !(data.played_date >= date)) return;
     const nrm = v => reversed ? (v === '1' ? '2' : v === '2' ? '1' : v) : v;
     const rsign = nrm(data.result);
     const sH = reversed ? data.away_score : data.home_score;
@@ -2872,6 +2978,7 @@ window.addEventListener('online', updateHomeAIStatus);
 window.addEventListener('offline', updateHomeAIStatus);
 
 function updateHomeStats() {
+  homeRound();
   document.getElementById('stat-forms').textContent = APP.forms.length;
   const best = APP.forms.filter(f => f.score !== null).reduce((b, f) => f.score > (b?.score || 0) ? f : b, null);
   document.getElementById('stat-best').textContent = best ? best.score + '/16' : '—';
@@ -3324,7 +3431,7 @@ function toggleKeyVisibility() {
 
 // ===== טור מערכת: שוק נקי + Elo (מכל התוצאות ההיסטוריות) + כיול מטפסים קודמים =====
 let SYS_COLUMN = null;
-const SYS_W_DEFAULT = 0.25;   // הסטטיסטיקה כווננה מחדש על תוצאות נקיות (v37)
+const SYS_W_DEFAULT = 0.05;   // נבדק על 8,105 משחקים: היחסים לבדם מדויקים יותר, והסטטיסטיקה משלימה כשאין יחסים
 function sysNorm(p) { if (!p) return null; const t = (+p['1']||0) + (+p['X']||0) + (+p['2']||0); if (!(t > 0)) return null; return { '1': p['1']/t, 'X': p['X']/t, '2': p['2']/t }; }
 // לומד מהעבר: משקל Elo + תיקון כיול לפי דליים. ללא מספיק נתונים — ברירות מחדל זהירות.
 // כל משחק אמיתי נספר פעם אחת, גם אם אותו מחזור נשמר בכמה טפסים (נלקח הטופס האחרון, שבו הנתונים הכי מלאים)
@@ -3352,7 +3459,7 @@ function sysLearn() {
       const sc = withElo.reduce((t, r) => t + brier(sysNorm({ '1': (1-w)*r.m['1'] + w*r.e['1'], 'X': (1-w)*r.m['X'] + w*r.e['X'], '2': (1-w)*r.m['2'] + w*r.e['2'] }), r.res), 0) / withElo.length;
       if (sc < bs) { bs = sc; best = w; }
     }
-    const k = withElo.length / (withElo.length + 60);       // כיווץ לכיוון ברירת המחדל
+    const k = withElo.length / (withElo.length + 600);       // כיווץ לכיוון ברירת המחדל
     L.w = Math.round(((1 - k) * SYS_W_DEFAULT + k * best) * 100) / 100;
   }
   if (rows.length >= 60) {
