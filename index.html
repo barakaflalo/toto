@@ -370,6 +370,7 @@ span.num{cursor:default!important}
 .race{display:flex;gap:12px;padding:12px 0;border-top:1px solid var(--border)}.race>em{font-style:normal;font-size:20px;font-weight:700;color:var(--accent);width:22px}.race>div{flex:1}
 .race-l{display:flex;justify-content:space-between;align-items:baseline;color:var(--text)}.race-l b{font-size:16px}.race-l span{font-size:14px}.race i{display:block;height:9px;border-radius:2px;background:#ffcc00;margin:7px 0 5px}.race small{font-size:13px;color:var(--text2)}
 .race-n{font-size:13px;color:var(--text2);line-height:1.6;margin-top:12px}
+.sheet .nm .est{color:#b9bbc2;font-weight:400}.ms-tbl tr.own td{color:#9fc6ff}
 .cells button.dif:not(.ok):not(.bad){box-shadow:inset 0 0 0 3px #1d6fd8}
 .sheet .nm em{font-style:normal;font-weight:700;font-size:11px;border-radius:4px;padding:1px 5px;margin-inline-end:6px}.nm em.sf{background:#1f6b40;color:#d9ffe8}.nm em.op{background:#7a4a12;color:#ffe3bd}
 .sw{display:flex!important;flex-direction:row!important;gap:4px!important;justify-content:flex-start;padding:0!important;height:auto!important}.sheet .sw button{flex:0 1 auto;border:1px solid #8a8b90;background:none;color:#e8e8ea;border-radius:6px;font:600 12px var(--font);padding:5px 8px;cursor:pointer}.sheet .sw button.on{background:#ffc900;border-color:#ffc900;color:#161616}
@@ -1425,13 +1426,34 @@ function shStore() {
   } catch (e) {}
 }
 const shTop = p => ['1', 'X', '2'].reduce((b, k) => p[k] > p[b] ? k : b, '1');
+// ----- הנוסחה שלנו: כוח הקבוצות + הטבלה של העונה -----
+// המשקלים כווננו על 7,869 משחקים ונבדקו על 5,931 אחרים: 49.6% פגיעות במקום 49.05% בלי הטבלה
+const FORMULA = { b: .569, w: { '1': [.1385, -.0156, .3289], X: [-.0659, .0332, -.0341], '2': [-.0726, -.0176, -.2948] } };
+function shFormula(g, d) {
+  const e = goodElo(g), h = d && d.season && d.season.home, a = d && d.season && d.season.away;
+  if (!e || !h || !a || h.league !== a.league || !(h.p + a.p > 0)) return e;
+  const pt = (h.pts + 6.75) / (h.p + 5) - (a.pts + 6.75) / (a.p + 5), gd = (h.gf - h.ga) / (h.p + 5) - (a.gf - a.ga) / (a.p + 5), r = {};
+  ['1', 'X', '2'].forEach(k => { const w = FORMULA.w[k]; r[k] = Math.exp(FORMULA.b * Math.log(e[k]) + w[0] + w[1] * pt + w[2] * gd); });
+  return sysNorm(r) || e;
+}
+const shFair = p => Object.fromEntries(['1', 'X', '2'].map(k => [k, (1 / Math.max(p[k], .01)).toFixed(2)]));
+// האחוזים שהבינה נתנה. מתקבלים רק אם הם הגיוניים
+function shAiProbs(it) {
+  if (!it) return null; const p = { '1': +it.p1, X: +it.pX, '2': +it.p2 }, v = Object.values(p), t = v[0] + v[1] + v[2];
+  return v.every(x => x > 0) && ((t > 85 && t < 115) || (t > .85 && t < 1.15)) ? sysNorm(Object.fromEntries(Object.entries(p).map(([k, x]) => [k, Math.max(x / t, .02)]))) : null;
+}
 // שלוש הדרכים של המחשב: יחסים בלבד, סטטיסטיקה בלבד, ושתיהן יחד
-function shProbs(g, L) {
-  const odds = sysNorm(g.sys && g.sys.market) || (g.hasOdds ? oddsObjProbs(g.odds) : null), stats = goodElo(g), c = sysCompute(g, L);
-  return { odds, stats, comb: c ? c.p : null };
+function shProbs(g, L, i) {
+  const D = DOS.key === shDosKey() && DOS.list, odds = sysNorm(g.sys && g.sys.market) || (g.hasOdds ? oddsObjProbs(g.odds) : null), stats = shFormula(g, D && D[i]);
+  const ai = SHEET.program === shKey() && SHEET.ai && SHEET.ai.probs ? SHEET.ai.probs[i] || null : null;
+  let comb = null;
+  if (odds) { const c = sysCompute(stats ? { ...g, sys: { ...g.sys, elo: stats } } : g, L); comb = c ? c.p : null; }
+  else if (stats && ai) comb = sysNorm(Object.fromEntries(['1', 'X', '2'].map(k => [k, stats[k] + ai[k]])));   // בלי יחסים: ממוצע של הנוסחה והבינה
+  else comb = stats || ai;
+  return { odds, stats, ai, comb };
 }
 function shPicks(games) {
-  const L = sysLearn(), P = games.map(g => shProbs(g, L)), out = { odds: {}, stats: {}, comb: {}, P };
+  const L = sysLearn(), P = games.map((g, i) => shProbs(g, L, i)), out = { odds: {}, stats: {}, comb: {}, P };
   P.forEach((p, i) => ['odds', 'stats', 'comb'].forEach(k => { if (p[k]) out[k][i] = shTop(p[k]); }));
   return out;
 }
@@ -1453,7 +1475,7 @@ function shSix(games, X) {
 }
 // חמשת הטורים עם הסיכוי הכי גבוה לפגוע בכל 16. הם נבדלים זה מזה במשחקים הצמודים
 function shFive(games, X) {
-  if (X.P.filter(p => p.odds).length < games.length * .75) return null;     // בלי יחסים הטורים האלה חלשים, עדיף לא להציג
+  if (X.P.filter(p => p.odds).length < games.length * .5) return null;     // בלי יחסים הטורים האלה חלשים, עדיף לא להציג
   let L = [{ v: 0, m: {} }];
   games.forEach((g, i) => { const p = X.P[i].comb; if (!p) return; const n = []; L.forEach(c => ['1', 'X', '2'].forEach(k => n.push({ v: c.v + Math.log(Math.max(p[k], .01)), m: { ...c.m, [i]: k } }))); L = n.sort((a, b) => b.v - a.v).slice(0, 5); });
   return L.length === 5 ? { cols: L.map(c => c.m), x: L.reduce((t, c) => t + Math.exp(c.v - L[0].v), 0) } : null;
@@ -1485,7 +1507,7 @@ function sheetTable(games, cols, res, edit, opt) {
     return `<th class="c-${k}"><b>${n + 1}</b><div>${name}${sub}</div></th>`;
   }).join('');
   const rows = games.map((g, i) => {
-    const o = g.hasOdds && g.odds ? ['1', 'X', '2'].map(v => Number(g.odds[v]).toFixed(2)).join('&ensp;') : g.result || known(i) ? '' : 'אין עדיין יחסים';
+    const o = g.hasOdds && g.odds ? ['1', 'X', '2'].map(v => Number(g.odds[v]).toFixed(2)).join('&ensp;') : g.result || known(i) ? '' : opt.P && opt.P[i].comb ? `<span class="est">הערכה&ensp;${(f => [f['1'], f.X, f['2']].join('&ensp;'))(shFair(opt.P[i].comb))}</span>` : 'אין עדיין יחסים';
     const done = edit && SHEET.done[i];
     return `<tr id="game-row-${i}"${done ? ' class="done"' : ''}><td class="g"><div class="gi">${edit ? `<button class="num" onclick="shDone(${i})" aria-label="סמן שהשורה הועתקה">${done ? '✓' : i + 1}</button>` : `<span class="num">${i + 1}</span>`}
       <button class="nm" ${edit ? `onclick="openMatchSheet(${i})"` : 'disabled'}><b>${g.home}</b><i> - </i><b>${g.away}</b><small>${tags[i] || ''}${o}</small></button></div></td>` +
@@ -1588,12 +1610,13 @@ function shSixSet(k, v) {
 
 // ----- נתוני הקבוצות (כושר, טבלה, מפגשים) לכל 16 המשחקים בבקשה אחת -----
 const DOS = { key: '', list: null, wait: null };
+const shDosKey = () => shKey() + (APP.currentGames || []).map(g => g.home).join();
 function shDossiers() {
-  const G = APP.currentGames || [], key = shKey() + G.map(g => g.home).join(); if (!G.length) return Promise.resolve(null);
+  const G = APP.currentGames || [], key = shDosKey(); if (!G.length) return Promise.resolve(null);
   if (DOS.key === key && (DOS.list || DOS.wait)) return DOS.wait || Promise.resolve(DOS.list);
   DOS.key = key; DOS.list = null;
   DOS.wait = fetch(CLOUDFLARE_WORKER_URL + '/?dossier=1', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ program: APP.programNumber, games: G.map((g, i) => ({ num: i + 1, home: g.home, away: g.away, league: g.league || '', odds: g.hasOdds ? g.odds : null, probs: g.hasOdds ? g.probs : null })) }) })
-    .then(r => r.json()).then(d => { DOS.list = d && d.games && d.games.length ? d.games : null; DOS.wait = null; if (!DOS.list) DOS.key = ''; return DOS.list; }).catch(() => { DOS.wait = null; DOS.key = ''; return null; });
+    .then(r => r.json()).then(d => { DOS.list = d && d.games && d.games.length ? d.games : null; DOS.wait = null; if (DOS.list) setTimeout(() => { if (NAV.current === 'screen-fill-form') renderFormGames(); shAutoSave(); }, 0); if (!DOS.list) DOS.key = ''; return DOS.list; }).catch(() => { DOS.wait = null; DOS.key = ''; return null; });
   return DOS.wait;
 }
 
@@ -1607,17 +1630,17 @@ async function shFillAI() {
     say('הבינה חושבת…');
     const items = parseColumnResponse(await callAI(buildColumnPrompt(dos, true, SHEET.d, SHEET.t), { deep: false, maxTokens: 8000 }), dos.length);
     const by = {}; items.forEach(it => { by[Number(it.num) - 1] = it; });
-    const picks = {}, meta = {}, types = {}; let auto = 0;
+    const picks = {}, meta = {}, types = {}, probs = {}; let auto = 0;
     dos.forEach((d, i) => {
       const it = by[i], ok = it && /^[1X2]$/.test(it.pick), p = gameProbs(d);
-      const pick = ok ? it.pick : p ? shTop(p) : null; if (!pick) return;
+      const pick = ok ? it.pick : p ? shTop(p) : null, ap = shAiProbs(it), fav = d.odds && Number(d.odds['1']) > 1 ? shTop(oddsObjProbs(d.odds)) : ''; if (ap) probs[i] = ap; if (!pick) return;
       if (!ok) auto++;
       picks[i] = pick; types[i] = ok && /^(single|double|triple)$/.test(it.reinforce) ? it.reinforce : 'single';
-      meta[i] = { pick, source: ok ? 'ai' : 'auto', confidence: (it && it.confidence) || '', reason: ok ? it.reason || '' : 'הבינה לא ענתה, הושלם לפי היחסים', market: (it && it.market) || '', dataQuality: d.dataQuality || 'none', odds: d.odds || null, home: d.home, away: d.away };
+      meta[i] = { pick, source: ok ? 'ai' : 'auto', confidence: (it && it.confidence) || '', reason: ok ? it.reason || '' : 'הבינה לא ענתה, הושלם לפי היחסים', market: ok && fav ? (fav === pick ? 'מסכים' : 'חולק') : '', dataQuality: d.dataQuality || 'none', odds: d.odds || null, home: d.home, away: d.away };
     });
     const T = Object.values(types), fits = T.filter(x => x === 'double').length === SHEET.d && T.filter(x => x === 'triple').length === SHEET.t;
     const marks = {}; if (fits) dos.forEach((d, i) => { if (picks[i]) marks[i] = ['1', 'X', '2'].filter(k => aiMarks(d, picks[i], types[i]).includes(k)); });
-    SHEET.ai = { picks, meta, marks: fits ? marks : null, d: SHEET.d, t: SHEET.t, auto, ts: Date.now(), model: localStorage.getItem('winner-ai-provider') || '' };
+    SHEET.ai = { picks, probs, meta, marks: fits ? marks : null, d: SHEET.d, t: SHEET.t, auto, ts: Date.now(), model: localStorage.getItem('winner-ai-provider') || '' };
     if (SHEET.src === 'ai') SHEET.six = null;
     shStore();
     toast(auto ? `הבינה מילאה ${Object.keys(picks).length - auto} משחקים, ${auto} הושלמו לפי היחסים` : 'הבינה מילאה את הטור שלה', 's');
@@ -1645,7 +1668,7 @@ function shWrite(auto) {
   if (SHEET.ai) strategies.ai = { ...SHEET.ai.picks };
   const old = APP.forms.findIndex(f => f.sheet && String(f.program) === shKey() && !f.results), at = Date.now();
   const form = { id: at, sheet: 1, date: new Date().toLocaleDateString('he-IL'), program: APP.programNumber || '', week: 'מחזור ' + (APP.programNumber || ''), games: JSON.parse(JSON.stringify(G)), manual: { ...SHEET.me }, picks: { ...SHEET.me }, strategies, five: shFive(G, X), sixSrc: SHEET.src, results: null, scores: null, score: null,
-    sysData: Object.fromEntries(X.P.map((p, i) => [i, { p: p.comb, m: p.odds, e: p.stats }])) };
+    sysData: Object.fromEntries(X.P.map((p, i) => [i, { p: p.comb, m: p.odds, e: p.stats, a: p.ai }])) };
   if (SHEET.ai) form.aiPrediction = { meta: SHEET.ai.meta, aiCount: Object.keys(SHEET.ai.picks).length - SHEET.ai.auto, autoCount: SHEET.ai.auto, model: SHEET.ai.model, timestamp: SHEET.ai.ts };
   if (auto) { const f = APP.forms[old]; if (!f || G.filter(g => g.hasOdds).length < f.games.filter(g => g.hasOdds).length) return; const { ai, ...comp } = strategies; Object.assign(f, { games: form.games, five: form.five, sysData: form.sysData, strategies: { ...f.strategies, ...comp, ...(f.sixSrc === 'me' || f.sixSrc === 'ai' ? { six: f.strategies.six } : {}) } }); try { localStorage.setItem('winner-forms', JSON.stringify(APP.forms)); } catch (e) {} return; }
   if (old >= 0) APP.forms[old] = form; else APP.forms.push(form);
@@ -1736,6 +1759,15 @@ function renderRace(box) {
     ${sixR ? `<p class="race-n">טור הכפולים: ממוצע ${(sixSum / sixR).toFixed(1)}, שיא ${sixBest}. הוא לא מתחרה, כי יש בו יותר סימונים.</p>` : ''}
     ${againstHtml()}
     ${n < 20 ? '<p class="race-n">עדיין מוקדם לקבוע מי באמת טוב יותר. עד כ-20 מחזורים הפער יכול להיות פשוט מזל.</p>' : ''}`;
+}
+
+function msOdds(g, P, src) {
+  const has = g.hasOdds && g.odds, K = ['1', 'X', '2'], tr = (n, o, cls) => `<tr${cls ? ` class="${cls}"` : ''}><td>${n}</td>${K.map(v => `<td>${o[v]}</td>`).join('')}</tr>`;
+  const mine = [P.stats && tr('הנוסחה שלנו', shFair(P.stats), 'own'), P.ai && tr('הבינה', shFair(P.ai), 'own')].filter(Boolean).join('');
+  return (has || mine ? `<table class="ms-tbl"><tr><th>מקור</th><th>1</th><th>X</th><th>2</th></tr>${has ? src.map(x => tr(x.name, x.odds)).join('') + tr(src.length > 2 ? 'אמצע (חציון)' : src.length > 1 ? 'ממוצע האתרים' : 'יחס האתרים', g.odds, 'avg') : ''}${mine}</table>` : '')
+    + (has ? '' : '<p class="ms-note">האתרים עוד לא פרסמו יחסים למשחק הזה. בינתיים הטור המשולב נעזר בנוסחה ובבינה.</p>')
+    + (P.ai ? '' : '<p class="ms-note">כדי לקבל גם יחס של הבינה, לחץ "מלא" בטור 2.</p>')
+    + (g.oddsSpread > 0.3 ? '<p class="ms-note">המקורות חלוקים ביניהם, כדאי לבדוק באתר.</p>' : '');
 }
 
 
@@ -3201,13 +3233,13 @@ function openMatchSheet(i) {
       <div class="ms-nav"><button onclick="openMatchSheet(${i - 1})" ${i ? '' : 'disabled style="opacity:.3"'} aria-label="משחק קודם">›</button><button onclick="openMatchSheet(${i + 1})" ${i < G.length - 1 ? '' : 'disabled style="opacity:.3"'} aria-label="משחק הבא">‹</button><button onclick="closeMatchSheet()" aria-label="סגור">✕</button></div></div>
     <div id="ms-extra"><p class="ms-note">טוען את נתוני הקבוצות…</p></div>
     <h4 class="ms-h4">יחסים</h4>
-    ${g.hasOdds && g.odds ? `<table class="ms-tbl"><tr><th>מקור</th><th>1</th><th>X</th><th>2</th></tr>${src.map(x => `<tr><td>${x.name}</td>${['1', 'X', '2'].map(v => `<td>${x.odds[v]}</td>`).join('')}</tr>`).join('')}<tr class="avg"><td>${src.length > 2 ? 'אמצע (חציון)' : src.length > 1 ? 'ממוצע' : 'יחס'}</td>${['1', 'X', '2'].map(v => `<td>${g.odds[v]}</td>`).join('')}</tr></table>${g.oddsSpread > 0.3 ? '<p class="ms-note">המקורות חלוקים ביניהם, כדאי לבדוק באתר.</p>' : ''}` : '<p class="ms-note">היחסים עדיין לא פורסמו.</p>'}
+    ${msOdds(g, P, src)}
     ${say.length ? `<h4 class="ms-h4">מה סימנו שאר הטורים</h4><div class="ops">${say.map(x => `<div>${x[0]}<b>${x[1]}</b></div>`).join('')}</div>` : ''}
-    ${P.stats ? `<p class="ms-note">סטטיסטיקה: 1 ב-${Math.round(P.stats['1'] * 100)}%, X ב-${Math.round(P.stats.X * 100)}%, 2 ב-${Math.round(P.stats['2'] * 100)}%${g.sys.xg ? `. שערים צפויים: ${g.home} ${g.sys.xg[0]}, ${g.away} ${g.sys.xg[1]}` : ''}</p>` : '<p class="ms-note">אין מספיק תוצאות עבר של הקבוצות, לכן הסטטיסטיקה לא סימנה.</p>'}
+    ${P.stats ? `<p class="ms-note">הנוסחה שלנו: 1 ב-${Math.round(P.stats['1'] * 100)}%, X ב-${Math.round(P.stats.X * 100)}%, 2 ב-${Math.round(P.stats['2'] * 100)}%${g.sys.xg ? `. שערים צפויים: ${g.home} ${g.sys.xg[0]}, ${g.away} ${g.sys.xg[1]}` : ''}</p>` : '<p class="ms-note">אין מספיק תוצאות עבר של הקבוצות, לכן הסטטיסטיקה לא סימנה.</p>'}
     ${ai && ai.reason ? `<p class="ms-note">הבינה: ${String(ai.reason).replace(/</g, '&lt;')}${ai.confidence ? ' (ביטחון ' + ai.confidence + ')' : ''}</p>` : ''}
     <div class="ms-mine"><span>הסימון שלי</span><div>${['1', 'X', '2'].map(v => `<button class="${SHEET.me[i] === v ? 'on' : ''}" onclick="setPick(${i},'${v}');openMatchSheet(${i})">${v}${pc(v)}</button>`).join('')}</div></div>`;
   document.getElementById('ms-ov').classList.add('open');
-  shDossiers().then(D => { if (APP._ms === i) msTeams(g, D && D[i]); });
+  const had = DOS.list; shDossiers().then(D => { if (APP._ms !== i) return; if (!had && D && document.getElementById('ms-ov').classList.contains('open')) return openMatchSheet(i); msTeams(g, D && D[i]); });
 }
 function msTeams(g, d) {
   const el = document.getElementById('ms-extra'); if (!el) return;
@@ -3628,19 +3660,20 @@ function buildCalibrationText(cal) {
   if (c.length) s += `• דיוק לפי רמת ביטחון — ${c.join(' · ')}.\n`;
   const m = [];
   for (const k of ['חולק', 'מסכים']) { const o = cal.byMarket[k]; if (o.n) m.push(`כש${k} על השוק: ${P(o)}% (${o.c}/${o.n})`); }
-  if (m.length) s += `• מול השוק — ${m.join(' · ')}.\n`;
-  s += `הפק לקחים: אם רמת ביטחון מסוימת יצאה לא-מדויקת (למשל "גבוהה" עם אחוז נמוך) — הורד ביטחון במצבים דומים. אם מחלוקת עם השוק לא השתלמה — היה זהיר יותר לפני שתחלוק.\n`;
+  s += `הפק לקחים: אם רמת ביטחון מסוימת יצאה לא-מדויקת (למשל "גבוהה" עם אחוז נמוך) — הורד ביטחון במצבים דומים.\n`;
   return s;
 }
 
+function seasonTxt(d) { const t = (n, x) => x ? `${n}: ${x.rank ? 'מקום ' + x.rank + ', ' : ''}${x.p} משחקים, ${x.pts} נקודות, שערים ${x.gf}-${x.ga}` : ''; return d.season ? [t(d.home, d.season.home), t(d.away, d.season.away)].filter(Boolean).join(' | ') || 'אין' : 'אין'; }
 function buildColumnPrompt(dossiers, reinforced, wantD, wantT) {
   let s = `אתה אנליסט כדורגל מקצועי. לפניך ${dossiers.length} משחקים מטופס טוטו 16, כל אחד עם נתוני כושר אמיתיים שחושבו מתוצאות עבר.
 המשימה: לכל משחק, בחר 1 (ניצחון בית), X (תיקו) או 2 (ניצחון חוץ), עם רמת ביטחון ונימוק קצר.
 
 חוקים מחייבים:
-• התבסס אך ורק על הנתונים שמסופקים כאן. אל תמציא פציעות/הרכבים/נתונים שלא ניתנו.
+• התבסס על הנתונים שמסופקים כאן, ומותר להוסיף ידע כללי שלך על רמת הקבוצות והליגות. אל תמציא פציעות, הרכבים או תוצאות.
+• לכל משחק תן הערכה משלך באחוזים: p1 (ניצחון בית), pX (תיקו), p2 (ניצחון חוץ). סכומם 100. תיקו קורה בערך ברבע מהמשחקים, והימנע מאחוזים קיצוניים.
+• pick הוא התוצאה שקיבלה אצלך את האחוז הכי גבוה.
 • אם איכות הנתונים היא "none" או "basic" — כתוב בנימוק "מעט נתונים" ותן ביטחון נמוך.
-• ציין אם אתה מסכים עם הפייבוריט של השוק (היחסים) או חולק עליו.
 `;
   const cal = computeAICalibration();
   if (cal) s += buildCalibrationText(cal);
@@ -3650,24 +3683,24 @@ function buildColumnPrompt(dossiers, reinforced, wantD, wantT) {
 • "triple" ל-${wantT} המשחקים הכי לא-ודאיים (שם כדאי לכסות את כל 1/X/2).
 • "double" ל-${wantD} המשחקים הבאים בחוסר-ודאות (כיסוי 2 תוצאות).
 • "single" לכל השאר.
-בחר את המשחקים לחיזוק לפי הידע והסטטיסטיקה — לא רק לפי היחסים. סה"כ בדיוק ${wantT} משולשים ו-${wantD} כפולים.
+בחר את המשחקים לחיזוק לפי הידע והסטטיסטיקה; סה"כ בדיוק ${wantT} משולשים ו-${wantD} כפולים.
 `;
   }
   s += `\nהנתונים:\n`;
   dossiers.forEach((d, i) => {
     const num = i + 1;
-    const odds = d.odds ? `1:${d.odds['1']} X:${d.odds['X']} 2:${d.odds['2']}` : 'אין יחסים';
     s += `\n[משחק ${num}] ${d.home} נגד ${d.away}${d.league ? ' (' + d.league + ')' : ''}
 כושר בית (${d.home}): ${fmtRecord(d.homeForm)}
 כושר בית-בבית: ${fmtRecord(d.homeAtHome)}
 כושר חוץ (${d.away}): ${fmtRecord(d.awayForm)}
 כושר חוץ-בחוץ: ${fmtRecord(d.awayAtAway)}
 ראש-בראש: ${d.h2h && d.h2h.played ? d.h2h.aWins + ' לבית, ' + d.h2h.draws + ' תיקו, ' + d.h2h.bWins + ' לחוץ' : 'אין'}
-יחסי שוק: ${odds} | איכות נתונים: ${d.dataQuality}\n`;
+טבלת העונה: ${seasonTxt(d)}
+איכות נתונים: ${d.dataQuality}\n`;
   });
   s += `\nהחזר אך ורק JSON תקין במבנה הבא, בלי טקסט נוסף ובלי סימוני קוד:
-[{"num":1,"pick":"1","confidence":"גבוהה","market":"מסכים",${reinforced ? '"reinforce":"single",' : ''}"reason":"נימוק קצר בעברית"}, ...]
-confidence הוא אחד מ: "גבוהה","בינונית","נמוכה". market הוא "מסכים" או "חולק". pick הוא "1","X" או "2". reason = משפט אחד קצר מאוד, עד 6 מילים. חובה לכלול את כל ${dossiers.length} המשחקים במערך אחד — אל תפרט יתר על המידה, קצר וממצה כדי שכולם ייכנסו.${reinforced ? ' reinforce הוא "single","double" או "triple".' : ''}`;
+[{"num":1,"pick":"1","p1":48,"pX":27,"p2":25,"confidence":"גבוהה",${reinforced ? '"reinforce":"single",' : ''}"reason":"נימוק קצר בעברית"}, ...]
+confidence הוא אחד מ: "גבוהה","בינונית","נמוכה". pick הוא "1","X" או "2". reason = משפט אחד קצר מאוד, עד 6 מילים. חובה לכלול את כל ${dossiers.length} המשחקים במערך אחד — אל תפרט יתר על המידה, קצר וממצה כדי שכולם ייכנסו.${reinforced ? ' reinforce הוא "single","double" או "triple".' : ''}`;
   return s;
 }
 // סימני טור מחוזק לפי בחירת ה-AI: יחיד=הבחירה, כפול=הבחירה+הבא הכי סביר, משולש=הכל
